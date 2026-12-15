@@ -1,19 +1,25 @@
+
 package com.ayla.assistant
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraManager
+import android.net.Uri
+import android.os.BatteryManager
 import android.os.Bundle
-import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,15 +29,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.delay
-import java.util.Locale
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.*
+
+data class Msg(val text: String, val mine: Boolean)
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
-    private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
-    private val status = mutableStateOf("কথা বলতে মাইকে চাপ দাও")
-    private val heard = mutableStateOf("")
-    private val listening = mutableStateOf(false)
+    private val messages = mutableStateListOf<Msg>()
+    private val status = mutableStateOf("কথা বলতে মাইকে চাপ দাও, বা লিখে পাঠাও")
+    private var torchOn = false
+
+    private val voiceLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val text = result.data
+            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull().orEmpty()
+        if (text.isEmpty()) status.value = "শুনতে পাইনি, আবার চাপ দাও"
+        else handle(text)
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -39,61 +61,87 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (granted) startListening() else status.value = "মাইকের অনুমতি দরকার"
     }
 
-    private val voiceLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        listening.value = false
-        val text = result.data
-            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull().orEmpty()
-        heard.value = text
-        if (text.isEmpty()) {
-            status.value = "শুনতে পাইনি, আবার চাপ দাও"
-        } else {
-            val reply = replyFor(text)
-            status.value = reply
-            speak(reply)
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
-        setContent {
-            var splash by remember { mutableStateOf(true) }
-            LaunchedEffect(Unit) { delay(2000); splash = false }
-            Box(
-                Modifier.fillMaxSize().background(Color(0xFF050B18)),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("AYLA", fontSize = 48.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00E5FF))
-                    Spacer(Modifier.height(12.dp))
-                    if (splash) {
-                        Text("PERSONAL AI ASSISTANT", color = Color.White, fontSize = 14.sp)
-                    } else {
-                        Text(status.value, color = Color.White, fontSize = 18.sp)
-                        if (heard.value.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text("তুমি বললে: " + heard.value, color = Color(0xFF80DEEA), fontSize = 16.sp)
+        if (messages.isEmpty())
+            messages.add(Msg("হ্যালো Mohammad, আমি AYLA। আমাকে বাংলায় বলো বা লেখো।", false))
+        setContent { AylaScreen() }
+    }
+
+    @Composable
+    fun AylaScreen() {
+        var input by remember { mutableStateOf("") }
+        var showKey by remember { mutableStateOf(false) }
+        var keyInput by remember { mutableStateOf(savedKey()) }
+        Column(
+            Modifier.fillMaxSize().background(Color(0xFF050B18)).padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("AYLA", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00E5FF))
+                Spacer(Modifier.width(10.dp))
+                Text("PERSONAL AI ASSISTANT", color = Color.Gray, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { showKey = !showKey }) { Text("⚙️ Gemini", color = Color(0xFF80DEEA)) }
+            }
+            if (showKey) {
+                OutlinedTextField(
+                    value = keyInput, onValueChange = { keyInput = it },
+                    label = { Text("Gemini API key (ফোনেই থাকবে)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                )
+                Button(onClick = {
+                    getSharedPreferences("ayla", MODE_PRIVATE).edit()
+                        .putString("gemini_key", keyInput.trim()).apply()
+                    status.value = "Gemini key সেভ হয়েছে"
+                    showKey = false
+                }, modifier = Modifier.fillMaxWidth()) { Text("Key সেভ করো") }
+                Spacer(Modifier.height(8.dp))
+            }
+            Text(status.value, color = Color(0xFF80DEEA), fontSize = 14.sp)
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(messages) { m ->
+                    Row(Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (m.mine) Arrangement.End else Arrangement.Start) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (m.mine) Color(0xFF7C4DFF) else Color(0xFF101B30)
+                        ) {
+                            Text(m.text, color = Color.White, fontSize = 16.sp,
+                                modifier = Modifier.padding(12.dp))
                         }
-                        Spacer(Modifier.height(28.dp))
-                        Button(
-                            onClick = { onMic() },
-                            shape = CircleShape,
-                            modifier = Modifier.size(96.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (listening.value) Color.Red else Color(0xFF7C4DFF)
-                            )
-                        ) { Text("🎤", fontSize = 36.sp) }
                     }
                 }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = input, onValueChange = { input = it },
+                    placeholder = { Text("এখানে লেখো...", color = Color.Gray) },
+                    modifier = Modifier.weight(1f),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = {
+                    if (input.isNotBlank()) { handle(input.trim()); input = "" }
+                }, shape = CircleShape, modifier = Modifier.size(56.dp)) { Text("➤") }
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = { onMic() }, shape = CircleShape,
+                    modifier = Modifier.size(56.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C4DFF))
+                ) { Text("🎤", fontSize = 22.sp) }
             }
         }
     }
 
+    private fun savedKey(): String =
+        getSharedPreferences("ayla", MODE_PRIVATE).getString("gemini_key", "") ?: ""
+
     private fun onMic() {
-        if (listening.value) { recognizer?.stopListening(); return }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             == PackageManager.PERMISSION_GRANTED) startListening()
         else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -105,29 +153,99 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
             putExtra(RecognizerIntent.EXTRA_PROMPT, "বলো, শুনছি...")
         }
-        try {
-            listening.value = true
-            status.value = "শুনছি..."
-            voiceLauncher.launch(intent)
-        } catch (e: Exception) {
-            listening.value = false
-            status.value = "ভয়েস শোনা যাচ্ছে না"
+        try { status.value = "শুনছি..."; voiceLauncher.launch(intent) }
+        catch (e: Exception) { status.value = "ভয়েস শোনা যাচ্ছে না" }
+    }
+
+    private fun handle(text: String) {
+        messages.add(Msg(text, true))
+        val local = localCommand(text)
+        if (local != null) { reply(local); return }
+        val key = savedKey()
+        if (key.isEmpty()) {
+            reply("তুমি বললে: $text। পুরো AI উত্তরের জন্য ওপরে ⚙️ Gemini-তে তোমার API key বসাও।")
+            return
+        }
+        status.value = "ভাবছি..."
+        CoroutineScope(Dispatchers.IO).launch {
+            val answer = askGemini(key, text)
+            withContext(Dispatchers.Main) { reply(answer) }
         }
     }
 
-    private fun replyFor(text: String): String {
+    private fun reply(text: String) {
+        messages.add(Msg(text, false))
+        status.value = "কথা বলতে মাইকে চাপ দাও, বা লিখে পাঠাও"
+        speak(text)
+    }
+
+    private fun localCommand(text: String): String? {
         val t = text.lowercase()
+        fun openApp(pkg: String, name: String): String {
+            val i = packageManager.getLaunchIntentForPackage(pkg)
+            return if (i != null) { startActivity(i); "$name খুলছি" }
+            else "$name এই ফোনে পাইনি"
+        }
         return when {
             t.contains("হ্যালো") || t.contains("hello") || t.contains("সালাম") ->
                 "হ্যালো Mohammad, আমি AYLA। কেমন আছো?"
-            t.contains("নাম") -> "আমার নাম AYLA, তোমার ব্যক্তিগত AI সহকারী।"
+            t.contains("তোমার নাম") || t.contains("নাম কী") ->
+                "আমার নাম AYLA, তোমার ব্যক্তিগত AI সহকারী।"
             t.contains("কেমন আছ") -> "আমি ভালো আছি। তুমি কেমন আছো?"
-            t.contains("সময়") || t.contains("কয়টা") -> {
-                val time = java.text.SimpleDateFormat("h:mm a", Locale.ENGLISH)
-                    .format(java.util.Date())
-                "এখন সময় $time"
+            t.contains("কয়টা") || t.contains("সময়") ->
+                "এখন সময় " + SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date())
+            t.contains("তারিখ") || t.contains("আজ কী বার") ->
+                "আজ " + SimpleDateFormat("EEEE, d MMMM yyyy", Locale("bn", "BD")).format(Date())
+            t.contains("ব্যাটারি") -> {
+                val bm = getSystemService(BATTERY_SERVICE) as BatteryManager
+                "ব্যাটারি " + bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + "%"
             }
-            else -> "তুমি বললে: $text। Gemini AI যোগ হলে আমি পুরো উত্তর দিতে পারব।"
+            t.contains("টর্চ") || t.contains("ফ্ল্যাশ") -> {
+                try {
+                    val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                    torchOn = !torchOn
+                    cm.setTorchMode(cm.cameraIdList[0], torchOn)
+                    if (torchOn) "টর্চ জ্বালালাম" else "টর্চ বন্ধ করলাম"
+                } catch (e: Exception) { "টর্চ চালু করা গেল না" }
+            }
+            t.contains("youtube") || t.contains("ইউটিউব") -> openApp("com.google.android.youtube", "YouTube")
+            t.contains("whatsapp") || t.contains("হোয়াটসঅ্যাপ") -> openApp("com.whatsapp.w4b", "WhatsApp Business")
+            t.contains("facebook") || t.contains("ফেসবুক") -> openApp("com.facebook.katana", "Facebook")
+            t.contains("gmail") || t.contains("জিমেইল") -> openApp("com.google.android.gm", "Gmail")
+            t.contains("ক্যামেরা") -> {
+                try { startActivity(Intent("android.media.action.IMAGE_CAPTURE")); "ক্যামেরা খুলছি" }
+                catch (e: Exception) { "ক্যামেরা খোলা গেল না" }
+            }
+            t.contains("সেটিংস") -> {
+                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)); "সেটিংস খুলছি"
+            }
+            else -> null
+        }
+    }
+
+    private fun askGemini(key: String, prompt: String): String {
+        return try {
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$key")
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.doOutput = true
+            conn.connectTimeout = 30000; conn.readTimeout = 60000
+            val body = JSONObject()
+                .put("systemInstruction", JSONObject().put("parts", JSONArray()
+                    .put(JSONObject().put("text",
+                        "তুমি AYLA, Mohammad-এর ব্যক্তিগত AI সহকারী। বাংলায় ছোট করে উত্তর দাও।"))))
+                .put("contents", JSONArray().put(JSONObject()
+                    .put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            val response = stream.bufferedReader().readText()
+            val json = JSONObject(response)
+            json.getJSONArray("candidates").getJSONObject(0)
+                .getJSONObject("content").getJSONArray("parts")
+                .getJSONObject(0).getString("text")
+        } catch (e: Exception) {
+            "Gemini থেকে উত্তর পাইনি। ইন্টারনেট আর API key ঠিক আছে কিনা দেখো।"
         }
     }
 
@@ -140,7 +258,5 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (statusCode == TextToSpeech.SUCCESS) tts?.language = Locale("bn", "BD")
     }
 
-    override fun onDestroy() {
-        recognizer?.destroy(); tts?.shutdown(); super.onDestroy()
-    }
+    override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
 }
