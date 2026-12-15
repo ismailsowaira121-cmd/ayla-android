@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -59,6 +60,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) startListening() else status.value = "মাইকের অনুমতি দরকার"
+    }
+
+    private val wakePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startWakeWord()
+        else status.value = "Hey AYLA-র জন্য মাইকের অনুমতি দরকার"
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    private fun startWakeWord() {
+        getSharedPreferences("ayla", MODE_PRIVATE).edit()
+            .putBoolean("wake_on", true).apply()
+        ContextCompat.startForegroundService(
+            this, Intent(this, WakeWordService::class.java))
+        status.value = "Hey AYLA চালু হয়েছে — বলো: Hey AYLA, ফেসবুক খোলো"
+    }
+
+    private fun stopWakeWord() {
+        getSharedPreferences("ayla", MODE_PRIVATE).edit()
+            .putBoolean("wake_on", false).apply()
+        stopService(Intent(this, WakeWordService::class.java))
+        status.value = "Hey AYLA বন্ধ করা হয়েছে"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -173,6 +200,36 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }, modifier = Modifier.padding(end = 8.dp)) { Text(label) }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                Text("Hey AYLA (অ্যাপ বন্ধ থাকলেও শুনবে)", color = Color.White,
+                    fontWeight = FontWeight.Bold)
+                var wakeOn = getSharedPreferences("ayla", MODE_PRIVATE)
+                    .getBoolean("wake_on", false)
+                Button(onClick = {
+                    if (wakeOn) {
+                        stopWakeWord(); wakeOn = false
+                    } else {
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(this@MainActivity,
+                                Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED) {
+                            notificationPermissionLauncher.launch(
+                                Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        if (ContextCompat.checkSelfPermission(this@MainActivity,
+                                Manifest.permission.RECORD_AUDIO) ==
+                                PackageManager.PERMISSION_GRANTED) {
+                            startWakeWord(); wakeOn = true
+                        } else {
+                            wakePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (wakeOn) "Hey AYLA বন্ধ করো" else "Hey AYLA চালু করো")
+                }
+                Text("চালু থাকলে ওপরে AYLA শুনছে নোটিফিকেশন থাকবে। " +
+                    "HyperOS-এ AYLA-র ব্যাটারি No restrictions করে দিও।",
+                    color = Color.Gray, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
             }
             Text(status.value, color = Color(0xFF80DEEA), fontSize = 14.sp)
