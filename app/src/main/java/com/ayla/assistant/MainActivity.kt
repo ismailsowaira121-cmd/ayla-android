@@ -16,6 +16,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -137,6 +139,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 TextButton(onClick = { messages.clear(); saveHistory(); status.value = "হিস্ট্রি মুছে দিলাম" }) { Text("🗑 History", color = Color(0xFF80DEEA)) }
             }
             if (showKey) {
+              Column(Modifier.heightIn(max = 560.dp)
+                  .verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = keyInput, onValueChange = { keyInput = it },
                     label = { Text("Gemini API key (ফোনেই থাকবে)") },
@@ -231,6 +235,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     "HyperOS-এ AYLA-র ব্যাটারি No restrictions করে দিও।",
                     color = Color.Gray, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
+              }
             }
             Text(status.value, color = Color(0xFF80DEEA), fontSize = 14.sp)
             Spacer(Modifier.height(10.dp))
