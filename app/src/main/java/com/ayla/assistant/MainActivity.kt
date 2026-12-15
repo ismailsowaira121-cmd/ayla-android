@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val t = text.lowercase()
         fun openApp(pkg: String, name: String): String {
             val i = packageManager.getLaunchIntentForPackage(pkg)
-            return if (i != null) { startActivity(i); "Sure Mohammad, $name open করছি" }
+            return if (i != null) { startActivity(i); "Sure sir, $name open করছি" }
             else "$name এই ফোনে পাইনি"
         }
         return when {
@@ -214,11 +214,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             t.contains("facebook") || t.contains("ফেসবুক") -> openApp("com.facebook.katana", "Facebook")
             t.contains("gmail") || t.contains("জিমেইল") -> openApp("com.google.android.gm", "Gmail")
             t.contains("ক্যামেরা") -> {
-                try { startActivity(Intent("android.media.action.IMAGE_CAPTURE")); "Sure Mohammad, ক্যামেরা open করছি" }
+                try { startActivity(Intent("android.media.action.IMAGE_CAPTURE")); "Sure sir, ক্যামেরা open করছি" }
                 catch (e: Exception) { "ক্যামেরা খোলা গেল না" }
             }
             t.contains("সেটিংস") -> {
-                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)); "Sure Mohammad, সেটিংস open করছি"
+                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)); "Sure sir, সেটিংস open করছি"
             }
             else -> null
         }
