@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -46,7 +47,13 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         startAsForeground()
         running = true
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer = try {
+                SpeechRecognizer.createSpeechRecognizer(this, ComponentName(
+                    "com.google.android.googlequicksearchbox",
+                    "com.google.android.voicesearch.serviceapi.GoogleRecognitionService"))
+            } catch (e: Exception) {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
             recognizer?.setRecognitionListener(listener)
             handler.postDelayed({ startListening() }, 600)
         } else {
@@ -106,6 +113,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         override fun onEndOfSpeech() { listening = false }
         override fun onError(error: Int) {
             listening = false
+            getSharedPreferences("ayla", MODE_PRIVATE).edit()
+                .putString("wake_last_error", "error " + error).apply()
             if (!running) return
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                 getSharedPreferences("ayla", MODE_PRIVATE).edit()
@@ -121,6 +130,11 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             val texts = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 .orEmpty()
+            if (texts.isNotEmpty()) {
+                getSharedPreferences("ayla", MODE_PRIVATE).edit()
+                    .putString("wake_last_heard", texts[0])
+                    .putString("wake_last_error", "").apply()
+            }
             var handled = false
             for (text in texts) {
                 if (process(text)) { handled = true; break }
@@ -156,6 +170,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE,
                 prefs.getString("lang", "bn-BD") ?: "bn-BD")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900)
@@ -184,8 +200,10 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
     private fun findWake(t: String): Pair<String, String>? {
         val wakes = listOf(
-            "hey ayla", "hi ayla", "hello ayla", "হেই আয়লা", "হে আয়লা",
-            "হ্যালো আয়লা", "আয়লা", "আইলা", "ayla"
+            "hey ayla", "hi ayla", "hello ayla", "hey ala", "hey allah",
+            "হেই আয়লা", "হে আয়লা", "এই আয়লা", "হ্যালো আয়লা",
+            "হেই আল্লাহ", "হেই আলা", "হেইলা", "এইলা",
+            "আয়লা", "আইলা", "আয় লা", "ayla"
         )
         for (wake in wakes) {
             val index = t.indexOf(wake)

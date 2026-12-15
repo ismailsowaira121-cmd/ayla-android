@@ -234,6 +234,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Text("চালু থাকলে ওপরে AYLA শুনছে নোটিফিকেশন থাকবে। " +
                     "HyperOS-এ AYLA-র ব্যাটারি No restrictions করে দিও।",
                     color = Color.Gray, fontSize = 12.sp)
+                val wakePrefs = getSharedPreferences("ayla", MODE_PRIVATE)
+                val lastHeard = wakePrefs.getString("wake_last_heard", "") ?: ""
+                val lastError = wakePrefs.getString("wake_last_error", "") ?: ""
+                if (lastHeard.isNotEmpty())
+                    Text("শেষ শোনা: $lastHeard", color = Color(0xFF80DEEA), fontSize = 12.sp)
+                if (lastError.isNotEmpty())
+                    Text("শেষ সমস্যা: $lastError", color = Color(0xFFFF8A80), fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
               }
             }
