@@ -76,15 +76,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         var input by remember { mutableStateOf("") }
         var showKey by remember { mutableStateOf(false) }
         var keyInput by remember { mutableStateOf(savedKey()) }
+        var cmdPhrase by remember { mutableStateOf("") }
+        var cmdApp by remember { mutableStateOf("") }
         Column(
-            Modifier.fillMaxSize().background(Color(0xFF050B18)).padding(16.dp)
+            Modifier.fillMaxSize().background(Color(0xFF050B18)).padding(start=16.dp,end=16.dp,top=52.dp,bottom=16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("AYLA", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00E5FF))
                 Spacer(Modifier.width(10.dp))
                 Text("PERSONAL AI ASSISTANT", color = Color.Gray, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { showKey = !showKey }) { Text("⚙️ Gemini", color = Color(0xFF80DEEA)) }
+                TextButton(onClick = { showKey = !showKey }) { Text("⚙️ Settings", color = Color(0xFF80DEEA)) }
+                TextButton(onClick = { messages.clear(); saveHistory(); status.value = "হিস্ট্রি মুছে দিলাম" }) { Text("🗑 History", color = Color(0xFF80DEEA)) }
             }
             if (showKey) {
                 OutlinedTextField(
@@ -100,6 +103,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     status.value = "Gemini key সেভ হয়েছে"
                     showKey = false
                 }, modifier = Modifier.fillMaxWidth()) { Text("Key সেভ করো") }
+                Spacer(Modifier.height(8.dp))
+                Text("নিজের ভয়েস কমান্ড যোগ করো", color = Color.White, fontWeight = FontWeight.Bold)
+                OutlinedTextField(value = cmdPhrase, onValueChange = { cmdPhrase = it },
+                    label = { Text("যা বলবে, যেমন: আমার দোকান খোলো") },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White))
+                OutlinedTextField(value = cmdApp, onValueChange = { cmdApp = it },
+                    label = { Text("কোন অ্যাপ খুলবে: facebook / youtube / whatsapp / gmail") },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White))
+                Button(onClick = {
+                    if (cmdPhrase.isNotBlank() && cmdApp.isNotBlank()) {
+                        val prefs = getSharedPreferences("ayla", MODE_PRIVATE)
+                        val old = prefs.getString("custom_cmds", "") ?: ""
+                        prefs.edit().putString("custom_cmds",
+                            (old + "\n" + cmdPhrase.trim().lowercase() + "=" + cmdApp.trim().lowercase())).apply()
+                        status.value = "কমান্ড যোগ হয়েছে: " + cmdPhrase
+                        cmdPhrase = ""; cmdApp = ""
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("ভয়েস কমান্ড যোগ করো") }
                 Spacer(Modifier.height(8.dp))
             }
             Text(status.value, color = Color(0xFF80DEEA), fontSize = 14.sp)
@@ -195,6 +218,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun localCommand(text: String): String? {
         val t = text.lowercase()
+        val custom = getSharedPreferences("ayla", MODE_PRIVATE).getString("custom_cmds", "") ?: ""
+        for (line in custom.split("\n")) {
+            val parts = line.split("=")
+            if (parts.size == 2 && t.contains(parts[0].trim())) {
+                val pkg = when (parts[1].trim()) {
+                    "facebook" -> "com.facebook.katana"
+                    "youtube" -> "com.google.android.youtube"
+                    "whatsapp" -> "com.whatsapp.w4b"
+                    "gmail" -> "com.google.android.gm"
+                    else -> parts[1].trim()
+                }
+                val i = packageManager.getLaunchIntentForPackage(pkg)
+                return if (i != null) { startActivity(i); "Sure sir, open করছি" } else "অ্যাপটা পাইনি sir"
+            }
+        }
         fun openApp(pkg: String, name: String): String {
             val i = packageManager.getLaunchIntentForPackage(pkg)
             return if (i != null) { startActivity(i); "Sure sir, $name open করছি" }
