@@ -143,6 +143,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         cmdPhrase = ""; cmdApp = ""
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("ভয়েস কমান্ড যোগ করো") }
+                val savedCmds = (getSharedPreferences("ayla", MODE_PRIVATE)
+                    .getString("custom_cmds", "") ?: "").split("\n").filter { it.isNotBlank() }
+                if (savedCmds.isNotEmpty()) {
+                    Text("যোগ করা কমান্ড: " + savedCmds.joinToString(", "),
+                        color = Color(0xFF80DEEA), fontSize = 13.sp)
+                    TextButton(onClick = {
+                        getSharedPreferences("ayla", MODE_PRIVATE).edit()
+                            .remove("custom_cmds").apply()
+                        status.value = "নিজের সব কমান্ড মুছে দিলাম"
+                    }) { Text("নিজের সব কমান্ড মুছুন", color = Color(0xFFFF8A80)) }
+                }
                 Spacer(Modifier.height(8.dp))
                 Text("PIN লক ও ভাষা", color = Color.White, fontWeight = FontWeight.Bold)
                 OutlinedTextField(value = pinInput, onValueChange = { pinInput = it },
@@ -255,31 +266,56 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         speak(text)
     }
 
+    private fun normalizeCmd(raw: String): String {
+        var t = raw.lowercase().trim()
+        val fixes = listOf(
+            "ফেইসবুক" to "ফেসবুক", "ফেস বুক" to "ফেসবুক", "face book" to "facebook",
+            "হোয়াটস অ্যাপ" to "হোয়াটসঅ্যাপ", "হোয়াটস্যাপ" to "হোয়াটসঅ্যাপ",
+            "whats app" to "whatsapp", "you tube" to "youtube", "ইউ টিউব" to "ইউটিউব",
+            "জি মেইল" to "জিমেইল", "খুলো" to "খোলো", "খুলুন" to "খোলো",
+            "ওপেন করো" to "খোলো", "open করো" to "খোলো"
+        )
+        for ((a, b) in fixes) t = t.replace(a, b)
+        return t.replace(Regex("[।,.!?]"), "").replace(Regex("\\s+"), " ").trim()
+    }
+
     private fun localCommand(text: String): String? {
-        val t = text.lowercase()
+        val t = normalizeCmd(text)
         val custom = getSharedPreferences("ayla", MODE_PRIVATE).getString("custom_cmds", "") ?: ""
         for (line in custom.split("\n")) {
             val parts = line.split("=")
-            if (parts.size == 2 && t.contains(parts[0].trim())) {
-                val pkg = when (parts[1].trim()) {
-                    "facebook" -> "com.facebook.katana"
-                    "youtube" -> "com.google.android.youtube"
-                    "whatsapp" -> "com.whatsapp.w4b"
-                    "gmail" -> "com.google.android.gm"
-                    else -> parts[1].trim()
+            if (parts.size == 2 && normalizeCmd(parts[0]).isNotEmpty() &&
+                t.contains(normalizeCmd(parts[0]))) {
+                val app = parts[1].trim()
+                val pkgs = when (app) {
+                    "facebook" -> listOf("com.facebook.katana")
+                    "youtube" -> listOf("com.google.android.youtube")
+                    "whatsapp" -> listOf("com.whatsapp.w4b", "com.whatsapp")
+                    "gmail" -> listOf("com.google.android.gm")
+                    else -> listOf(app)
                 }
-                val i = packageManager.getLaunchIntentForPackage(pkg)
-                return if (i != null) { startActivity(i); "Sure sir, open করছি" } else "অ্যাপটা পাইনি sir"
+                for (pkg in pkgs) {
+                    val i = packageManager.getLaunchIntentForPackage(pkg)
+                    if (i != null) { startActivity(i); return "Sure sir, open করছি" }
+                }
+                return "অ্যাপটা পাইনি sir"
             }
         }
         fun openApp(pkg: String, name: String): String {
             val i = packageManager.getLaunchIntentForPackage(pkg)
             return if (i != null) { startActivity(i); "Sure sir, $name open করছি" }
-            else "$name এই ফোনে পাইনি"
+            else "$name এই ফোনে পাইনি sir"
+        }
+        fun openWhatsApp(): String {
+            for (pkg in listOf("com.whatsapp.w4b", "com.whatsapp")) {
+                val i = packageManager.getLaunchIntentForPackage(pkg)
+                if (i != null) { startActivity(i); return "Sure sir, WhatsApp open করছি" }
+            }
+            return "WhatsApp এই ফোনে পাইনি sir"
         }
         return when {
             t.contains("হ্যালো") || t.contains("hello") || t.contains("সালাম") ->
-                "হ্যালো Mohammad, আমি AYLA। কেমন আছো?"
+                "হ্যালো sir, আমি AYLA। কেমন আছো?"
             t.contains("তোমার নাম") || t.contains("নাম কী") ->
                 "আমার নাম AYLA, তোমার ব্যক্তিগত AI সহকারী।"
             t.contains("কেমন আছ") -> "আমি ভালো আছি। তুমি কেমন আছো?"
@@ -300,7 +336,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 } catch (e: Exception) { "টর্চ চালু করা গেল না" }
             }
             t.contains("youtube") || t.contains("ইউটিউব") -> openApp("com.google.android.youtube", "YouTube")
-            t.contains("whatsapp") || t.contains("হোয়াটসঅ্যাপ") -> openApp("com.whatsapp.w4b", "WhatsApp Business")
+            t.contains("whatsapp") || t.contains("হোয়াটসঅ্যাপ") -> openWhatsApp()
             t.contains("facebook") || t.contains("ফেসবুক") -> openApp("com.facebook.katana", "Facebook")
             t.contains("gmail") || t.contains("জিমেইল") -> openApp("com.google.android.gm", "Gmail")
             t.contains("ক্যামেরা") -> {
@@ -349,7 +385,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val body = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray()
                     .put(JSONObject().put("text",
-                        "তুমি AYLA, Mohammad-এর ব্যক্তিগত AI সহকারী। বাংলায় ছোট করে উত্তর দাও।"))))
+                        "তুমি AYLA, sir-এর ব্যক্তিগত AI সহকারী। তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না। বাংলায় ছোট করে উত্তর দাও।"))))
                 .put("contents", JSONArray().put(JSONObject()
                     .put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
