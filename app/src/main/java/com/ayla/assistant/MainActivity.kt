@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         var lang by remember { mutableStateOf(
             getSharedPreferences("ayla", MODE_PRIVATE).getString("lang", "bn-BD") ?: "bn-BD") }
         Column(
-            Modifier.fillMaxSize().background(Color(0xFF050B18)).padding(start=16.dp,end=16.dp,top=52.dp,bottom=16.dp)
+            Modifier.fillMaxSize().background(Color(0xFF050B18)).padding(start=16.dp,end=16.dp,top=96.dp,bottom=16.dp)
         ) {
             if (!unlocked) {
                 Spacer(Modifier.height(80.dp))
