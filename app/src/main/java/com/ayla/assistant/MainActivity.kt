@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (messages.isEmpty())
             messages.add(Msg("হ্যালো Mohammad, আমি AYLA। আমাকে বাংলায় বলো বা লেখো।", false))
         setContent { AylaScreen() }
+        if (intent?.getBooleanExtra("voice", false) == true) onMic()
     }
 
     @Composable
@@ -183,7 +184,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val t = text.lowercase()
         fun openApp(pkg: String, name: String): String {
             val i = packageManager.getLaunchIntentForPackage(pkg)
-            return if (i != null) { startActivity(i); "$name খুলছি" }
+            return if (i != null) { startActivity(i); "Sure Mohammad, $name open করছি" }
             else "$name এই ফোনে পাইনি"
         }
         return when {
@@ -213,11 +214,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             t.contains("facebook") || t.contains("ফেসবুক") -> openApp("com.facebook.katana", "Facebook")
             t.contains("gmail") || t.contains("জিমেইল") -> openApp("com.google.android.gm", "Gmail")
             t.contains("ক্যামেরা") -> {
-                try { startActivity(Intent("android.media.action.IMAGE_CAPTURE")); "ক্যামেরা খুলছি" }
+                try { startActivity(Intent("android.media.action.IMAGE_CAPTURE")); "Sure Mohammad, ক্যামেরা open করছি" }
                 catch (e: Exception) { "ক্যামেরা খোলা গেল না" }
             }
             t.contains("সেটিংস") -> {
-                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)); "সেটিংস খুলছি"
+                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)); "Sure Mohammad, সেটিংস open করছি"
             }
             else -> null
         }
