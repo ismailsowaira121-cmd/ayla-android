@@ -39,6 +39,23 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (granted) startListening() else status.value = "মাইকের অনুমতি দরকার"
     }
 
+    private val voiceLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        listening.value = false
+        val text = result.data
+            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull().orEmpty()
+        heard.value = text
+        if (text.isEmpty()) {
+            status.value = "শুনতে পাইনি, আবার চাপ দাও"
+        } else {
+            val reply = replyFor(text)
+            status.value = reply
+            speak(reply)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
@@ -83,40 +100,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun startListening() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.value = "এই ফোনে ভয়েস শোনা যাচ্ছে না"; return
-        }
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this)
-        recognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(p: Bundle?) { listening.value = true; status.value = "শুনছি..." }
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(v: Float) {}
-            override fun onBufferReceived(b: ByteArray?) {}
-            override fun onEndOfSpeech() { listening.value = false; status.value = "ভাবছি..." }
-            override fun onError(e: Int) {
-                listening.value = false
-                status.value = "শুনতে পাইনি, আবার চাপ দাও"
-            }
-            override fun onResults(r: Bundle?) {
-                listening.value = false
-                val text = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull().orEmpty()
-                heard.value = text
-                if (text.isEmpty()) { status.value = "শুনতে পাইনি, আবার চাপ দাও"; return }
-                val reply = replyFor(text)
-                status.value = reply
-                speak(reply)
-            }
-            override fun onPartialResults(p: Bundle?) {}
-            override fun onEvent(t: Int, p: Bundle?) {}
-        })
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "বলো, শুনছি...")
         }
-        recognizer?.startListening(intent)
+        try {
+            listening.value = true
+            status.value = "শুনছি..."
+            voiceLauncher.launch(intent)
+        } catch (e: Exception) {
+            listening.value = false
+            status.value = "ভয়েস শোনা যাচ্ছে না"
+        }
     }
 
     private fun replyFor(text: String): String {
