@@ -64,8 +64,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
+        loadHistory()
         if (messages.isEmpty())
-            messages.add(Msg("হ্যালো Mohammad, আমি AYLA। আমাকে বাংলায় বলো বা লেখো।", false))
+            messages.add(Msg("হ্যালো sir, আমি AYLA। আমাকে বাংলায় বলো বা লেখো।", false))
         setContent { AylaScreen() }
         if (intent?.getBooleanExtra("voice", false) == true) onMic()
     }
@@ -139,6 +140,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun loadHistory() {
+        val raw = getSharedPreferences("ayla", MODE_PRIVATE).getString("history", "") ?: ""
+        raw.split("\n").filter { it.isNotBlank() }.forEach {
+            messages.add(Msg(it.substring(2), it.startsWith("M|")))
+        }
+    }
+    private fun saveHistory() {
+        val raw = messages.takeLast(100).joinToString("\n") {
+            (if (it.mine) "M|" else "A|") + it.text.replace("\n", " ")
+        }
+        getSharedPreferences("ayla", MODE_PRIVATE).edit().putString("history", raw).apply()
+    }
     private fun savedKey(): String =
         getSharedPreferences("ayla", MODE_PRIVATE).getString("gemini_key", "") ?: ""
 
@@ -159,7 +172,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun handle(text: String) {
-        messages.add(Msg(text, true))
+        messages.add(Msg(text, true)); saveHistory()
         val local = localCommand(text)
         if (local != null) { reply(local); return }
         val key = savedKey()
@@ -175,7 +188,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun reply(text: String) {
-        messages.add(Msg(text, false))
+        messages.add(Msg(text, false)); saveHistory()
         status.value = "কথা বলতে মাইকে চাপ দাও, বা লিখে পাঠাও"
         speak(text)
     }
@@ -219,6 +232,30 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             t.contains("সেটিংস") -> {
                 startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)); "Sure sir, সেটিংস open করছি"
+            }
+            t.contains("wifi") || t.contains("ওয়াইফাই") -> {
+                startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)); "Sure sir, Wi-Fi settings open করছি"
+            }
+            t.contains("bluetooth") || t.contains("ব্লুটুথ") -> {
+                startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)); "Sure sir, Bluetooth settings open করছি"
+            }
+            t.contains("ম্যাপ") || t.contains("maps") -> {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(text))))
+                    "Sure sir, Maps open করছি"
+                } catch (e: Exception) { "Maps খোলা গেল না" }
+            }
+            t.contains("মনে রাখ") || t.contains("নোট") -> {
+                val note = text.replace("মনে রাখো", "").replace("নোট করো", "").trim()
+                getSharedPreferences("ayla", MODE_PRIVATE).edit().putString("note", note).apply()
+                "Sure sir, মনে রাখলাম: $note"
+            }
+            t.contains("কী মনে রেখেছ") || t.contains("নোট দেখাও") -> {
+                val note = getSharedPreferences("ayla", MODE_PRIVATE).getString("note", "") ?: ""
+                if (note.isEmpty()) "কোনো নোট সেভ নেই sir" else "তোমার নোট: $note"
+            }
+            t.contains("হিস্ট্রি মুছ") || t.contains("চ্যাট মুছ") -> {
+                messages.clear(); saveHistory(); "Sure sir, চ্যাট হিস্ট্রি মুছে দিলাম"
             }
             else -> null
         }
