@@ -78,9 +78,29 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         var keyInput by remember { mutableStateOf(savedKey()) }
         var cmdPhrase by remember { mutableStateOf("") }
         var cmdApp by remember { mutableStateOf("") }
+        var pinInput by remember { mutableStateOf("") }
+        var unlocked by remember { mutableStateOf(
+            (getSharedPreferences("ayla", MODE_PRIVATE).getString("pin", "") ?: "").isEmpty()) }
+        var lang by remember { mutableStateOf(
+            getSharedPreferences("ayla", MODE_PRIVATE).getString("lang", "bn-BD") ?: "bn-BD") }
         Column(
             Modifier.fillMaxSize().background(Color(0xFF050B18)).padding(start=16.dp,end=16.dp,top=52.dp,bottom=16.dp)
         ) {
+            if (!unlocked) {
+                Spacer(Modifier.height(80.dp))
+                Text("🔒 AYLA লক করা", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(value = pinInput, onValueChange = { pinInput = it },
+                    label = { Text("PIN দাও") }, modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White))
+                Button(onClick = {
+                    val saved = getSharedPreferences("ayla", MODE_PRIVATE).getString("pin", "") ?: ""
+                    if (pinInput == saved) { unlocked = true; status.value = "স্বাগতম sir" }
+                    else status.value = "ভুল PIN"
+                }, modifier = Modifier.fillMaxWidth()) { Text("খোলো") }
+                Text(status.value, color = Color(0xFF80DEEA))
+                return@Column
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("AYLA", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00E5FF))
                 Spacer(Modifier.width(10.dp))
@@ -123,6 +143,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         cmdPhrase = ""; cmdApp = ""
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("ভয়েস কমান্ড যোগ করো") }
+                Spacer(Modifier.height(8.dp))
+                Text("PIN লক ও ভাষা", color = Color.White, fontWeight = FontWeight.Bold)
+                OutlinedTextField(value = pinInput, onValueChange = { pinInput = it },
+                    label = { Text("নতুন PIN (খালি রাখলে লক বন্ধ)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White))
+                Button(onClick = {
+                    getSharedPreferences("ayla", MODE_PRIVATE).edit().putString("pin", pinInput.trim()).apply()
+                    status.value = if (pinInput.isBlank()) "PIN লক বন্ধ" else "PIN লক চালু"
+                }, modifier = Modifier.fillMaxWidth()) { Text("PIN সেভ করো") }
+                Row {
+                    listOf("bn-BD" to "বাংলা", "hi-IN" to "हिन्दी", "en-US" to "English").forEach { (code, label) ->
+                        Button(onClick = {
+                            lang = code
+                            getSharedPreferences("ayla", MODE_PRIVATE).edit().putString("lang", code).apply()
+                            status.value = "ভাষা: $label"
+                        }, modifier = Modifier.padding(end = 8.dp)) { Text(label) }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
             }
             Text(status.value, color = Color(0xFF80DEEA), fontSize = 14.sp)
@@ -187,7 +226,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun startListening() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, getSharedPreferences("ayla", MODE_PRIVATE).getString("lang", "bn-BD"))
             putExtra(RecognizerIntent.EXTRA_PROMPT, "বলো, শুনছি...")
         }
         try { status.value = "শুনছি..."; voiceLauncher.launch(intent) }
