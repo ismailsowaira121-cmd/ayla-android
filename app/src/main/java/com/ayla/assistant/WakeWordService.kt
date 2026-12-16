@@ -248,6 +248,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun execute(command: String) {
+        Commands.handle(this, command)?.let { speak(it); return }
         val prefs = getSharedPreferences("ayla", MODE_PRIVATE)
         val custom = prefs.getString("custom_cmds", "") ?: ""
         for (line in custom.split("\n")) {

@@ -1,0 +1,120 @@
+package com.ayla.assistant
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+
+object Commands {
+    // Returns reply if handled, null otherwise. Direct JARVIS-style commands.
+    fun handle(ctx: Context, raw: String): String? {
+        val t = raw.lowercase().trim()
+            .replace(Regex("[।,.!?]"), "")
+            .replace(Regex("\\s+"), " ")
+        val closeWords = listOf("close", "বন্ধ করো", "বন্ধ করে দাও", "বন্ধ", "off করো")
+        val openWords = listOf("open", "খোলো", "খুলো", "চালু করো", "start")
+
+        if (t.contains("screenshot") || t.contains("স্ক্রিনশট") || t.contains("screen shot")) {
+            val svc = AylaAccessibilityService.instance
+            return if (svc != null && svc.screenshot()) "Sure sir, screenshot নিলাম"
+            else "sir, screenshot-এর জন্য AYLA Settings থেকে Screenshot permission চালু করো"
+        }
+        if (t == "home" || t.contains("হোমে যাও") || t.contains("go home")) {
+            val svc = AylaAccessibilityService.instance
+            if (svc != null && svc.goHome()) return "Sure sir, home-এ গেলাম"
+            goHome(ctx); return "Sure sir, home-এ গেলাম"
+        }
+        if (t == "back" || t.contains("পেছনে যাও") || t.contains("go back")) {
+            val svc = AylaAccessibilityService.instance
+            return if (svc != null && svc.goBack()) "Sure sir" else "sir, back-এর জন্য Screenshot permission চালু করো"
+        }
+        if (t.contains("volume up") || t.contains("ভলিউম বাড়াও") || t.contains("sound বাড়াও")) {
+            volume(ctx, true); return "Sure sir, volume বাড়ালাম"
+        }
+        if (t.contains("volume down") || t.contains("ভলিউম কমাও") || t.contains("sound কমাও")) {
+            volume(ctx, false); return "Sure sir, volume কমালাম"
+        }
+
+        val isClose = closeWords.any { t.contains(it) }
+        val isOpen = openWords.any { t.contains(it) }
+        if (isClose) {
+            // Android does not let one app force-close another; go home like assistants do.
+            val svc = AylaAccessibilityService.instance
+            if (svc == null || !svc.goHome()) goHome(ctx)
+            return "Sure sir, বন্ধ করে home-এ এলাম"
+        }
+        if (isOpen) {
+            var name = t
+            for (w in openWords + listOf("করো", "please", "app", "অ্যাপ")) name = name.replace(w, " ")
+            name = name.replace(Regex("\\s+"), " ").trim()
+            if (name.isEmpty()) return null
+            val label = openAnyApp(ctx, name)
+            return if (label != null) "Sure sir, $label open করছি"
+            else "sir, $name নামে কোনো অ্যাপ পাইনি"
+        }
+        return null
+    }
+
+    private fun goHome(ctx: Context) {
+        val i = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try { ctx.startActivity(i) } catch (e: Exception) { }
+    }
+
+    private fun volume(ctx: Context, up: Boolean) {
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.adjustStreamVolume(
+            AudioManager.STREAM_MUSIC,
+            if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+            AudioManager.FLAG_SHOW_UI
+        )
+    }
+
+    private fun openAnyApp(ctx: Context, name: String): String? {
+        val aliases = mapOf(
+            "facebook" to "com.facebook.katana", "ফেসবুক" to "com.facebook.katana",
+            "youtube" to "com.google.android.youtube", "ইউটিউব" to "com.google.android.youtube",
+            "whatsapp" to "com.whatsapp.w4b", "হোয়াটসঅ্যাপ" to "com.whatsapp.w4b",
+            "gmail" to "com.google.android.gm", "জিমেইল" to "com.google.android.gm",
+            "chrome" to "com.android.chrome", "camera" to "", "ক্যামেরা" to ""
+        )
+        aliases[name]?.let { pkg ->
+            if (pkg.isEmpty()) {
+                return try {
+                    ctx.startActivity(Intent("android.media.action.IMAGE_CAPTURE")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); "Camera"
+                } catch (e: Exception) { null }
+            }
+            val i = ctx.packageManager.getLaunchIntentForPackage(pkg)
+            if (i != null) {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(i)
+                return name.replaceFirstChar { it.uppercase() }
+            }
+            if (name == "whatsapp" || name == "হোয়াটসঅ্যাপ") {
+                val i2 = ctx.packageManager.getLaunchIntentForPackage("com.whatsapp")
+                if (i2 != null) {
+                    i2.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); ctx.startActivity(i2); return "WhatsApp"
+                }
+            }
+        }
+        // Search every installed launcher app by its visible name.
+        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = ctx.packageManager.queryIntentActivities(main, 0)
+        var best: Pair<String, String>? = null
+        for (info in apps) {
+            val label = info.loadLabel(ctx.packageManager).toString()
+            val low = label.lowercase()
+            if (low == name) { best = label to info.activityInfo.packageName; break }
+            if (best == null && (low.contains(name) || name.contains(low))) {
+                best = label to info.activityInfo.packageName
+            }
+        }
+        val found = best ?: return null
+        val i = ctx.packageManager.getLaunchIntentForPackage(found.second) ?: return null
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(i)
+        return found.first
+    }
+}

@@ -264,6 +264,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                Button(onClick = {
+                    try { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) { }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("📸 Screenshot permission চালু করো (Accessibility → AYLA)")
+                }
+                Text("Screenshot, back, close command-এর জন্য একবার চালু করলেই হবে।",
+                    color = Color.Gray, fontSize = 12.sp)
                 Text("Hey AYLA (অ্যাপ বন্ধ থাকলেও শুনবে)", color = Color.White,
                     fontWeight = FontWeight.Bold)
                 var wakeOn = getSharedPreferences("ayla", MODE_PRIVATE)
@@ -408,6 +415,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun localCommand(text: String): String? {
+        Commands.handle(this, normalizeCmd(text))?.let { return it }
         val t = normalizeCmd(text)
         val custom = getSharedPreferences("ayla", MODE_PRIVATE).getString("custom_cmds", "") ?: ""
         for (line in custom.split("\n")) {
