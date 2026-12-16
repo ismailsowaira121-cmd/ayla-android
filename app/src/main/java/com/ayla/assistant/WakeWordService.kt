@@ -147,8 +147,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 .orEmpty()
             for (text in texts) {
                 val t = normalize(text)
-                // Act early only when wake word and an app command are both clear.
-                if (findWake(t) != null && commandWordIn(t)) {
+                if (findWake(t) != null) {
                     if (process(text)) {
                         try { recognizer?.cancel() } catch (e: Exception) { }
                         listening = false
@@ -169,6 +168,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE,
                 prefs.getString("lang", "bn-BD") ?: "bn-BD")
+            putStringArrayListExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES",
+                arrayListOf("en-US", "hi-IN", "bn-BD"))
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
@@ -203,7 +204,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             "hey ayla", "hi ayla", "hello ayla", "hey ala", "hey allah",
             "হেই আয়লা", "হে আয়লা", "এই আয়লা", "হ্যালো আয়লা",
             "হেই আল্লাহ", "হেই আলা", "হেইলা", "এইলা",
-            "আয়লা", "আইলা", "আয় লা", "ayla"
+            "আয়লা", "আইলা", "আয় লা", "হে আইলা", "ayla", "aila", "ay la", "hey aila", "heila", "isla"
         )
         for (wake in wakes) {
             val index = t.indexOf(wake)
