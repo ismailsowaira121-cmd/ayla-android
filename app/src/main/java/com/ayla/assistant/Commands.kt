@@ -104,6 +104,42 @@ object Commands {
                 } catch (e: Exception) { "Maps খোলা গেল না sir" }
             }
         }
+        // Media controls
+        val mediaAction = when {
+            t.contains("গান বন্ধ") || t.contains("pause") || t.contains("থামাও") ->
+                android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+            t.contains("গান চালাও") || t.contains("play music") || t == "play" ->
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+            t.contains("পরের গান") || t.contains("next song") ->
+                android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+            t.contains("আগের গান") || t.contains("previous song") ->
+                android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> null
+        }
+        if (mediaAction != null) {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(
+                android.view.KeyEvent.ACTION_DOWN, mediaAction))
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(
+                android.view.KeyEvent.ACTION_UP, mediaAction))
+            return "Sure sir"
+        }
+        // Silent / vibrate / normal
+        if (t.contains("silent") || t.contains("সাইলেন্ট")) {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.ringerMode = AudioManager.RINGER_MODE_SILENT
+            return "Sure sir, silent করলাম"
+        }
+        if (t.contains("vibrate") || t.contains("ভাইব্রেট")) {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+            return "Sure sir, vibrate করলাম"
+        }
+        if (t.contains("ring") || t.contains("রিং মোড")) {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+            return "Sure sir, ring mode করলাম"
+        }
         val isClose = closeWords.any { t.contains(it) }
         val isOpen = openWords.any { t.contains(it) }
         if (isClose) {
@@ -161,7 +197,13 @@ object Commands {
             "youtube" to "com.google.android.youtube", "ইউটিউব" to "com.google.android.youtube",
             "whatsapp" to "com.whatsapp.w4b", "হোয়াটসঅ্যাপ" to "com.whatsapp.w4b",
             "gmail" to "com.google.android.gm", "জিমেইল" to "com.google.android.gm",
-            "chrome" to "com.android.chrome", "camera" to "", "ক্যামেরা" to ""
+            "chrome" to "com.android.chrome", "camera" to "", "ক্যামেরা" to "",
+            "ইনস্টাগ্রাম" to "com.instagram.android", "instagram" to "com.instagram.android",
+            "মেসেঞ্জার" to "com.facebook.orca", "messenger" to "com.facebook.orca",
+            "টেলিগ্রাম" to "org.telegram.messenger", "telegram" to "org.telegram.messenger",
+            "ম্যাপস" to "com.google.android.apps.maps", "maps" to "com.google.android.apps.maps",
+            "গ্যালারি" to "com.miui.gallery", "gallery" to "com.miui.gallery",
+            "সেটিংস" to "com.android.settings", "settings" to "com.android.settings"
         )
         aliases[name]?.let { pkg ->
             if (pkg.isEmpty()) {
