@@ -271,6 +271,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 Text("Screenshot, back, close command-এর জন্য একবার চালু করলেই হবে।",
                     color = Color.Gray, fontSize = 12.sp)
+                Text("🔐 শুধু আমার voice (Owner Voice)", color = Color.White,
+                    fontWeight = FontWeight.Bold)
+                Text("চালু করলে AYLA শুধু তোমার voice-এ command নেবে। " +
+                    "বাটনে চাপ দিয়ে ২ সেকেন্ড বলো: Hey AYLA, আমি sir",
+                    color = Color.Gray, fontSize = 12.sp)
+                Button(onClick = {
+                    status.value = "শুনছি... বলো: Hey AYLA, আমি sir"
+                    Thread {
+                        val ok = VoiceProfile.enroll(this@MainActivity)
+                        runOnUiThread {
+                            status.value = if (ok)
+                                "✅ তোমার voice সেভ হয়েছে। এখন শুধু তোমার voice-এ কাজ করবে।"
+                            else "voice শুনতে পাইনি, mic permission দিয়ে আবার চেষ্টা করো"
+                        }
+                    }.start()
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("🎙️ আমার voice সেভ করো")
+                }
+                TextButton(onClick = {
+                    VoiceProfile.clear(this@MainActivity)
+                    status.value = "Owner voice বন্ধ করা হয়েছে, এখন সবার voice-এ কাজ করবে"
+                }) { Text("Owner voice বন্ধ করো", color = Color(0xFFFF8A80)) }
                 Text("Hey AYLA (অ্যাপ বন্ধ থাকলেও শুনবে)", color = Color.White,
                     fontWeight = FontWeight.Bold)
                 var wakeOn = getSharedPreferences("ayla", MODE_PRIVATE)

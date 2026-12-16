@@ -38,6 +38,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     private var awaitingUntil = 0L
     private var lastHandledAt = 0L
     private var torchOn = false
+    private var verifiedUntil = 0L
+    private var verifying = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -237,6 +239,33 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         }
 
         lastHandledAt = now
+        if (VoiceProfile.isEnrolled(this) && now > verifiedUntil && !verifying) {
+            verifying = true
+            try { recognizer?.cancel() } catch (e: Exception) { }
+            listening = false
+            speak("sir, voice যাচাই করছি। বলো: Hey AYLA")
+            handler.postDelayed({
+                Thread {
+                    val ok = VoiceProfile.verify(this)
+                    handler.post {
+                        verifying = false
+                        if (ok) {
+                            verifiedUntil = System.currentTimeMillis() + 5 * 60 * 1000
+                            if (command.isEmpty()) {
+                                awaitingUntil = System.currentTimeMillis() + 12000
+                                speak("চিনেছি sir, বলো শুনছি")
+                            } else {
+                                execute(command)
+                            }
+                        } else {
+                            speak("দুঃখিত, এই voice আমি চিনি না। শুধু sir-এর command নেব।")
+                        }
+                        if (running) handler.postDelayed({ startListening() }, 1600)
+                    }
+                }.start()
+            }, 2200)
+            return true
+        }
         if (command.isEmpty() || command == "শোনো" || command == "শুনছো") {
             awaitingUntil = now + 12000
             speak("বলো sir, শুনছি")
