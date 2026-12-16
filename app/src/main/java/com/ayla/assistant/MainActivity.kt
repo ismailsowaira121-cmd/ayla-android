@@ -274,10 +274,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Text("🔐 শুধু আমার voice (Owner Voice)", color = Color.White,
                     fontWeight = FontWeight.Bold)
                 Text("চালু করলে AYLA শুধু তোমার voice-এ command নেবে। " +
-                    "বাটনে চাপ দিয়ে ২ সেকেন্ড বলো: Hey AYLA, আমি sir",
+                    "বাটনে চাপ দিয়ে ৩ বার বলো: Hey AYLA, আমি sir (প্রতিবার ২ সেকেন্ড)",
                     color = Color.Gray, fontSize = 12.sp)
                 Button(onClick = {
-                    status.value = "শুনছি... বলো: Hey AYLA, আমি sir"
+                    status.value = "শুনছি... ৩ বার বলো: Hey AYLA, আমি sir"
                     Thread {
                         val ok = VoiceProfile.enroll(this@MainActivity)
                         runOnUiThread {

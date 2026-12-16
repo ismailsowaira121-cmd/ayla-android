@@ -20,11 +20,22 @@ object VoiceProfile {
             .remove("voice_profile").apply()
     }
 
-    // Record ~2 seconds and save voice features. Call from background thread.
+    // Record 3 samples and save averaged voice features. Background thread.
     fun enroll(ctx: Context): Boolean {
-        val f = recordFeatures(2200) ?: return false
+        var sum: DoubleArray? = null
+        var count = 0
+        repeat(3) {
+            val f = recordFeatures(2200)
+            if (f != null) {
+                if (sum == null) sum = DoubleArray(f.size)
+                for (i in f.indices) sum!![i] += f[i]
+                count++
+            }
+        }
+        if (count == 0 || sum == null) return false
+        val avg = DoubleArray(sum!!.size) { sum!![it] / count }
         ctx.getSharedPreferences("ayla", Context.MODE_PRIVATE).edit()
-            .putString("voice_profile", f.joinToString(",")).apply()
+            .putString("voice_profile", avg.joinToString(",")).apply()
         return true
     }
 
@@ -34,7 +45,7 @@ object VoiceProfile {
             .getString("voice_profile", "") ?: ""
         if (saved.isEmpty()) return true
         val profile = saved.split(",").mapNotNull { it.toDoubleOrNull() }
-        val f = recordFeatures(2200) ?: return false
+        val f = recordFeatures(2600) ?: return false
         if (profile.size != f.size) return false
         var dist = 0.0
         for (i in profile.indices) {
@@ -44,7 +55,7 @@ object VoiceProfile {
         dist = sqrt(dist)
         ctx.getSharedPreferences("ayla", Context.MODE_PRIVATE).edit()
             .putString("voice_last_dist", String.format("%.2f", dist)).apply()
-        return dist < 1.6
+        return dist < 1.9
     }
 
     private fun recordFeatures(durationMs: Int): DoubleArray? {

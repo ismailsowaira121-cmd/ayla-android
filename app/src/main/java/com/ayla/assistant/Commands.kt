@@ -34,6 +34,18 @@ object Commands {
             volume(ctx, false); return "Sure sir, volume কমালাম"
         }
 
+        if (t.startsWith("search ") || t.startsWith("সার্চ ")) {
+            val q = t.removePrefix("search ").removePrefix("সার্চ ").trim()
+            if (q.isNotEmpty()) {
+                return try {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://www.google.com/search?q=" +
+                            android.net.Uri.encode(q)))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    "Sure sir, $q search করছি"
+                } catch (e: Exception) { "search করা গেল না sir" }
+            }
+        }
         val isClose = closeWords.any { t.contains(it) }
         val isOpen = openWords.any { t.contains(it) }
         if (isClose) {
@@ -71,6 +83,20 @@ object Commands {
         )
     }
 
+    private fun levenshtein(a: String, b: String): Int {
+        val dp = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = dp[0]; dp[0] = i
+            for (j in 1..b.length) {
+                val tmp = dp[j]
+                dp[j] = minOf(dp[j] + 1, dp[j - 1] + 1,
+                    prev + if (a[i - 1] == b[j - 1]) 0 else 1)
+                prev = tmp
+            }
+        }
+        return dp[b.length]
+    }
+
     private fun openAnyApp(ctx: Context, name: String): String? {
         val aliases = mapOf(
             "facebook" to "com.facebook.katana", "ফেসবুক" to "com.facebook.katana",
@@ -103,12 +129,17 @@ object Commands {
         val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = ctx.packageManager.queryIntentActivities(main, 0)
         var best: Pair<String, String>? = null
+        var bestScore = Int.MAX_VALUE
         for (info in apps) {
             val label = info.loadLabel(ctx.packageManager).toString()
             val low = label.lowercase()
             if (low == name) { best = label to info.activityInfo.packageName; break }
-            if (best == null && (low.contains(name) || name.contains(low))) {
-                best = label to info.activityInfo.packageName
+            if (low.contains(name) || name.contains(low)) {
+                best = label to info.activityInfo.packageName; bestScore = 0; continue
+            }
+            val d = levenshtein(low, name)
+            if (d < bestScore && d <= 2) {
+                bestScore = d; best = label to info.activityInfo.packageName
             }
         }
         val found = best ?: return null
