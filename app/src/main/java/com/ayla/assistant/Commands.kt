@@ -46,6 +46,64 @@ object Commands {
                 } catch (e: Exception) { "search করা গেল না sir" }
             }
         }
+        // Alarm / reminder: "alarm 7 ta" / "7 টায় alarm দাও"
+        if (t.contains("alarm") || t.contains("অ্যালার্ম") || t.contains("reminder") || t.contains("মনে করিয়ে")) {
+            val hour = Regex("(\\d{1,2})").find(t)?.groupValues?.get(1)?.toIntOrNull()
+            if (hour != null && hour in 0..23) {
+                return try {
+                    val i = Intent(android.provider.AlarmClock.ACTION_SET_ALARM).apply {
+                        putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour)
+                        putExtra(android.provider.AlarmClock.EXTRA_MINUTES, 0)
+                        putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    ctx.startActivity(i)
+                    "Sure sir, $hour টায় alarm বসাচ্ছি"
+                } catch (e: Exception) { "alarm বসানো গেল না sir" }
+            }
+        }
+        // Call: "call 017..." opens dialer with number
+        if (t.startsWith("call ") || t.contains("কল করো") || t.contains("ফোন করো")) {
+            val num = Regex("[+\\d][\\d\\s-]{5,}").find(t)?.value?.replace(" ", "")
+            if (num != null) {
+                return try {
+                    ctx.startActivity(Intent(Intent.ACTION_DIAL,
+                        android.net.Uri.parse("tel:$num"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    "Sure sir, $num-এ call করছি"
+                } catch (e: Exception) { "call করা গেল না sir" }
+            }
+            return "sir, কোন নম্বরে call করব বলো"
+        }
+        // YouTube search/play
+        if ((t.contains("youtube") || t.contains("ইউটিউব")) &&
+            (t.contains("search") || t.contains("play") || t.contains("চালাও") || t.contains("দেখাও"))) {
+            val q = t.replace("youtube", "").replace("ইউটিউব", "")
+                .replace("search", "").replace("play", "").replace("চালাও", "")
+                .replace("দেখাও", "").replace("open", "").trim()
+            if (q.isNotEmpty()) {
+                return try {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://www.youtube.com/results?search_query=" +
+                            android.net.Uri.encode(q)))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    "Sure sir, YouTube-এ $q চালাচ্ছি"
+                } catch (e: Exception) { "YouTube খোলা গেল না sir" }
+            }
+        }
+        // Maps navigation
+        if (t.contains("নিয়ে যাও") || t.startsWith("navigate") || t.contains("রাস্তা দেখাও")) {
+            val q = t.replace("নিয়ে যাও", "").replace("navigate", "")
+                .replace("রাস্তা দেখাও", "").replace("to", "").trim()
+            if (q.isNotEmpty()) {
+                return try {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                        android.net.Uri.parse("google.navigation:q=" + android.net.Uri.encode(q)))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    "Sure sir, $q-এর রাস্তা দেখাচ্ছি"
+                } catch (e: Exception) { "Maps খোলা গেল না sir" }
+            }
+        }
         val isClose = closeWords.any { t.contains(it) }
         val isOpen = openWords.any { t.contains(it) }
         if (isClose) {
