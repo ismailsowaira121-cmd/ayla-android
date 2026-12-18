@@ -160,6 +160,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     fun AylaScreen() {
         var input by remember { mutableStateOf("") }
         var showKey by remember { mutableStateOf(false) }
+        var showMore by remember { mutableStateOf(false) }
         var keyInput by remember { mutableStateOf(savedKey()) }
         var cmdPhrase by remember { mutableStateOf("") }
         var cmdApp by remember { mutableStateOf("") }
@@ -200,6 +201,76 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             if (showKey) {
               Column(Modifier.heightIn(max = 560.dp)
                   .verticalScroll(rememberScrollState())) {
+                Text("শুধু এই ৩টা ধাপ করো sir, বাকি সব নিচে।", color = Color(0xFF80DEEA), fontWeight = FontWeight.Bold)
+                Button(onClick = {
+                    try { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) { }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("ধাপ ৩ — 📸 Screenshot permission (Accessibility → AYLA)")
+                }
+                Text("Screenshot, back, close command-এর জন্য একবার চালু করলেই হবে।",
+                    color = Color.Gray, fontSize = 12.sp)
+                Text("ধাপ ১ — শুধু আমার voice (Owner Voice)", color = Color.White,
+                    fontWeight = FontWeight.Bold)
+                Text("চালু করলে AYLA শুধু তোমার voice-এ command নেবে। " +
+                    "বাটনে চাপ দিয়ে ৩ বার বলো: Hey AYLA, আমি sir (প্রতিবার ২ সেকেন্ড)",
+                    color = Color.Gray, fontSize = 12.sp)
+                Button(onClick = {
+                    status.value = "তৈরি হও sir..."
+                    Thread {
+                        val ok = VoiceProfile.enroll(this@MainActivity) { n ->
+                            runOnUiThread { status.value = "$n/৩ — এখন বলো: Hey AYLA, আমি sir" }
+                        }
+                        runOnUiThread {
+                            status.value = if (ok)
+                                "✅ তোমার voice সেভ হয়েছে। এখন শুধু তোমার voice-এ কাজ করবে।"
+                            else "voice শুনতে পাইনি, mic permission দিয়ে আবার চেষ্টা করো"
+                        }
+                    }.start()
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("🎙️ আমার voice সেভ করো")
+                }
+                TextButton(onClick = {
+                    VoiceProfile.clear(this@MainActivity)
+                    status.value = "Owner voice বন্ধ করা হয়েছে, এখন সবার voice-এ কাজ করবে"
+                }) { Text("Owner voice বন্ধ করো", color = Color(0xFFFF8A80)) }
+                Text("ধাপ ২ — Hey AYLA চালু করো (অ্যাপ বন্ধ থাকলেও শুনবে)", color = Color.White,
+                    fontWeight = FontWeight.Bold)
+                var wakeOn = getSharedPreferences("ayla", MODE_PRIVATE)
+                    .getBoolean("wake_on", false)
+                Button(onClick = {
+                    if (wakeOn) {
+                        stopWakeWord(); wakeOn = false
+                    } else {
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(this@MainActivity,
+                                Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED) {
+                            notificationPermissionLauncher.launch(
+                                Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        if (ContextCompat.checkSelfPermission(this@MainActivity,
+                                Manifest.permission.RECORD_AUDIO) ==
+                                PackageManager.PERMISSION_GRANTED) {
+                            startWakeWord(); wakeOn = true
+                        } else {
+                            wakePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (wakeOn) "Hey AYLA বন্ধ করো" else "Hey AYLA চালু করো")
+                }
+                Text("চালু থাকলে ওপরে AYLA শুনছে নোটিফিকেশন থাকবে। " +
+                    "HyperOS-এ AYLA-র ব্যাটারি No restrictions করে দিও।",
+                    color = Color.Gray, fontSize = 12.sp)
+                val wakePrefs = getSharedPreferences("ayla", MODE_PRIVATE)
+                val lastHeard = wakePrefs.getString("wake_last_heard", "") ?: ""
+                val lastError = wakePrefs.getString("wake_last_error", "") ?: ""
+                if (lastHeard.isNotEmpty())
+                    Text("শেষ শোনা: $lastHeard", color = Color(0xFF80DEEA), fontSize = 12.sp)
+                if (lastError.isNotEmpty())
+                    Text("শেষ সমস্যা: $lastError", color = Color(0xFFFF8A80), fontSize = 12.sp)
+                TextButton(onClick = { showMore = !showMore }) { Text(if (showMore) "আরও setting বন্ধ করো" else "আরও setting (key, PIN, ভাষা) ▾", color = Color(0xFF80DEEA)) }
+                if (showMore) {
                 OutlinedTextField(
                     value = keyInput, onValueChange = { keyInput = it },
                     label = { Text("Gemini API key (ফোনেই থাকবে)") },
@@ -264,71 +335,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = {
-                    try { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) { }
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text("📸 Screenshot permission চালু করো (Accessibility → AYLA)")
                 }
-                Text("Screenshot, back, close command-এর জন্য একবার চালু করলেই হবে।",
-                    color = Color.Gray, fontSize = 12.sp)
-                Text("🔐 শুধু আমার voice (Owner Voice)", color = Color.White,
-                    fontWeight = FontWeight.Bold)
-                Text("চালু করলে AYLA শুধু তোমার voice-এ command নেবে। " +
-                    "বাটনে চাপ দিয়ে ৩ বার বলো: Hey AYLA, আমি sir (প্রতিবার ২ সেকেন্ড)",
-                    color = Color.Gray, fontSize = 12.sp)
-                Button(onClick = {
-                    status.value = "শুনছি... ৩ বার বলো: Hey AYLA, আমি sir"
-                    Thread {
-                        val ok = VoiceProfile.enroll(this@MainActivity)
-                        runOnUiThread {
-                            status.value = if (ok)
-                                "✅ তোমার voice সেভ হয়েছে। এখন শুধু তোমার voice-এ কাজ করবে।"
-                            else "voice শুনতে পাইনি, mic permission দিয়ে আবার চেষ্টা করো"
-                        }
-                    }.start()
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text("🎙️ আমার voice সেভ করো")
-                }
-                TextButton(onClick = {
-                    VoiceProfile.clear(this@MainActivity)
-                    status.value = "Owner voice বন্ধ করা হয়েছে, এখন সবার voice-এ কাজ করবে"
-                }) { Text("Owner voice বন্ধ করো", color = Color(0xFFFF8A80)) }
-                Text("Hey AYLA (অ্যাপ বন্ধ থাকলেও শুনবে)", color = Color.White,
-                    fontWeight = FontWeight.Bold)
-                var wakeOn = getSharedPreferences("ayla", MODE_PRIVATE)
-                    .getBoolean("wake_on", false)
-                Button(onClick = {
-                    if (wakeOn) {
-                        stopWakeWord(); wakeOn = false
-                    } else {
-                        if (Build.VERSION.SDK_INT >= 33 &&
-                            ContextCompat.checkSelfPermission(this@MainActivity,
-                                Manifest.permission.POST_NOTIFICATIONS) !=
-                                PackageManager.PERMISSION_GRANTED) {
-                            notificationPermissionLauncher.launch(
-                                Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                        if (ContextCompat.checkSelfPermission(this@MainActivity,
-                                Manifest.permission.RECORD_AUDIO) ==
-                                PackageManager.PERMISSION_GRANTED) {
-                            startWakeWord(); wakeOn = true
-                        } else {
-                            wakePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    }
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (wakeOn) "Hey AYLA বন্ধ করো" else "Hey AYLA চালু করো")
-                }
-                Text("চালু থাকলে ওপরে AYLA শুনছে নোটিফিকেশন থাকবে। " +
-                    "HyperOS-এ AYLA-র ব্যাটারি No restrictions করে দিও।",
-                    color = Color.Gray, fontSize = 12.sp)
-                val wakePrefs = getSharedPreferences("ayla", MODE_PRIVATE)
-                val lastHeard = wakePrefs.getString("wake_last_heard", "") ?: ""
-                val lastError = wakePrefs.getString("wake_last_error", "") ?: ""
-                if (lastHeard.isNotEmpty())
-                    Text("শেষ শোনা: $lastHeard", color = Color(0xFF80DEEA), fontSize = 12.sp)
-                if (lastError.isNotEmpty())
-                    Text("শেষ সমস্যা: $lastError", color = Color(0xFFFF8A80), fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
               }
             }

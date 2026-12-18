@@ -21,10 +21,12 @@ object VoiceProfile {
     }
 
     // Record 3 samples and save averaged voice features. Background thread.
-    fun enroll(ctx: Context): Boolean {
+    fun enroll(ctx: Context, onProgress: (Int) -> Unit = {}): Boolean {
         var sum: DoubleArray? = null
         var count = 0
-        repeat(3) {
+        repeat(3) { i ->
+            onProgress(i + 1)
+            Thread.sleep(500)
             val f = recordFeatures(2200)
             if (f != null) {
                 if (sum == null) sum = DoubleArray(f.size)
