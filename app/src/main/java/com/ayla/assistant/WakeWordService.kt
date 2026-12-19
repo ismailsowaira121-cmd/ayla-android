@@ -1,5 +1,6 @@
 package com.ayla.assistant
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,6 +9,7 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.camera2.CameraManager
 import android.net.Uri
@@ -17,6 +19,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -40,6 +43,27 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     private var torchOn = false
     private var verifiedUntil = 0L
     private var verifying = false
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var usingOnDevice = false
+    private var consecutiveErrors = 0
+    private var lastStartAt = 0L
+    private var suppressErrorUntil = 0L
+    private var langOverride: String? = null
+
+    // Only ONE restart may be pending at a time. The old code scheduled a
+    // restart from onError AND from onPartialResults/onResults, so cancelling
+    // after a wake word produced two startListening calls ~350ms apart.
+    // That rapid loop is what triggers error 10 (ERROR_TOO_MANY_REQUESTS).
+    private val restartRunnable = Runnable { startListening() }
+    private val watchdogRunnable = Runnable {
+        if (running && listening) {
+            // Recognizer went silent without results/error (server disconnect).
+            listening = false
+            recordError("recognizer আটকে গেছে, আবার চালু করছি")
+            recreateRecognizer()
+            scheduleRestart(1500)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,17 +71,13 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         super.onCreate()
         tts = TextToSpeech(this, this)
         startAsForeground()
+        acquireWakeLock()
         running = true
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            recognizer = try {
-                SpeechRecognizer.createSpeechRecognizer(this, ComponentName(
-                    "com.google.android.googlequicksearchbox",
-                    "com.google.android.voicesearch.serviceapi.GoogleRecognitionService"))
-            } catch (e: Exception) {
-                SpeechRecognizer.createSpeechRecognizer(this)
-            }
-            recognizer?.setRecognitionListener(listener)
-            handler.postDelayed({ startListening() }, 600)
+        val available = SpeechRecognizer.isRecognitionAvailable(this) ||
+            (Build.VERSION.SDK_INT >= 31 &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
+        if (available && createRecognizer()) {
+            scheduleRestart(600)
         } else {
             speak("sir, এই ফোনে ভয়েস শোনার ব্যবস্থা পাইনি")
             stopSelf()
@@ -65,21 +85,106 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (running && !listening && !verifying) scheduleRestart(500)
         return START_STICKY
     }
 
     override fun onDestroy() {
         running = false
         handler.removeCallbacksAndMessages(null)
-        try { recognizer?.cancel() } catch (e: Exception) { }
-        recognizer?.destroy()
-        recognizer = null
+        destroyRecognizer()
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (e: Exception) { }
+        wakeLock = null
         tts?.shutdown()
         super.onDestroy()
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) tts?.language = Locale("bn", "BD")
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK, "AYLA:WakeWord").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (e: Exception) { }
+    }
+
+    private fun hasMicPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun recordError(text: String) {
+        getSharedPreferences("ayla", MODE_PRIVATE).edit()
+            .putString("wake_last_error", text).apply()
+    }
+
+    private fun scheduleRestart(delayMs: Long) {
+        if (!running) return
+        handler.removeCallbacks(restartRunnable)
+        handler.postDelayed(restartRunnable, delayMs)
+    }
+
+    private fun cancelRecognizer() {
+        // cancel() usually fires onError(ERROR_CLIENT); that error is ours,
+        // not a real failure, so ignore errors briefly after cancelling.
+        suppressErrorUntil = System.currentTimeMillis() + 1500
+        try { recognizer?.cancel() } catch (e: Exception) { }
+        listening = false
+    }
+
+    private fun destroyRecognizer() {
+        suppressErrorUntil = System.currentTimeMillis() + 1500
+        try { recognizer?.cancel() } catch (e: Exception) { }
+        try { recognizer?.destroy() } catch (e: Exception) { }
+        recognizer = null
+        listening = false
+    }
+
+    private fun createRecognizer(): Boolean {
+        destroyRecognizer()
+        // Prefer the on-device recognizer: it has no server quota, so the
+        // continuous wake-word loop cannot hit error 10 (too many requests).
+        // If its Bengali language pack is missing we get error 12/13 once and
+        // fall back to Google's online service (see onError).
+        val prefs = getSharedPreferences("ayla", MODE_PRIVATE)
+        val onDeviceFailedAt = prefs.getLong("wake_ondevice_failed_at", 0L)
+        val retryOnDevice =
+            System.currentTimeMillis() - onDeviceFailedAt > 24 * 60 * 60 * 1000L
+        usingOnDevice = false
+        if (Build.VERSION.SDK_INT >= 31 && retryOnDevice &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            recognizer = try {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                    .also { usingOnDevice = true }
+            } catch (e: Exception) { null }
+        }
+        if (recognizer == null) {
+            usingOnDevice = false
+            recognizer = try {
+                SpeechRecognizer.createSpeechRecognizer(this, ComponentName(
+                    "com.google.android.googlequicksearchbox",
+                    "com.google.android.voicesearch.serviceapi.GoogleRecognitionService"))
+            } catch (e: Exception) {
+                try { SpeechRecognizer.createSpeechRecognizer(this) }
+                catch (e2: Exception) { null }
+            }
+        }
+        recognizer?.setRecognitionListener(listener)
+        return recognizer != null
+    }
+
+    private fun recreateRecognizer() {
+        if (!createRecognizer()) scheduleRestart(5000)
+    }
+
+    private fun backoff(baseMs: Long, capMs: Long): Long {
+        val shift = minOf(maxOf(consecutiveErrors - 1, 0), 4)
+        return minOf(baseMs shl shift, capMs)
     }
 
     private fun startAsForeground() {
@@ -109,26 +214,97 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) { listening = true }
-        override fun onBeginningOfSpeech() { }
+        override fun onBeginningOfSpeech() { consecutiveErrors = 0 }
         override fun onRmsChanged(rmsdB: Float) { }
         override fun onBufferReceived(buffer: ByteArray?) { }
-        override fun onEndOfSpeech() { listening = false }
+        override fun onEndOfSpeech() { /* keep listening=true until results/error */ }
         override fun onError(error: Int) {
+            handler.removeCallbacks(watchdogRunnable)
             listening = false
-            getSharedPreferences("ayla", MODE_PRIVATE).edit()
-                .putString("wake_last_error", "error " + error).apply()
             if (!running) return
-            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                getSharedPreferences("ayla", MODE_PRIVATE).edit()
-                    .putBoolean("wake_on", false).apply()
-                stopSelf()
-                return
+            if (System.currentTimeMillis() < suppressErrorUntil) return
+            recordError("error " + error + " (" + errorName(error) + ")")
+            when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    // Normal silence. Restart gently, never in a tight loop.
+                    consecutiveErrors = 0
+                    scheduleRestart(900)
+                }
+                SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> {
+                    // Error 10: Google throttled us for restarting too often.
+                    // Recreate the recognizer and cool down properly.
+                    consecutiveErrors++
+                    recreateRecognizer()
+                    scheduleRestart(backoff(12000, 60000))
+                }
+                SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+                SpeechRecognizer.ERROR_SERVER,
+                SpeechRecognizer.ERROR_NETWORK,
+                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                    consecutiveErrors++
+                    recreateRecognizer()
+                    scheduleRestart(backoff(3000, 60000))
+                }
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                    consecutiveErrors++
+                    if (consecutiveErrors >= 2) recreateRecognizer()
+                    else cancelRecognizer()
+                    scheduleRestart(backoff(2000, 15000))
+                }
+                SpeechRecognizer.ERROR_CLIENT,
+                SpeechRecognizer.ERROR_AUDIO -> {
+                    consecutiveErrors++
+                    recreateRecognizer()
+                    scheduleRestart(backoff(2000, 30000))
+                }
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                    if (!hasMicPermission()) {
+                        getSharedPreferences("ayla", MODE_PRIVATE).edit()
+                            .putBoolean("wake_on", false).apply()
+                        recordError("মাইকের অনুমতি নেই sir, Settings থেকে Allow করো")
+                        stopSelf()
+                    } else {
+                        // Permission is granted; mic may be held by another app.
+                        consecutiveErrors++
+                        recreateRecognizer()
+                        scheduleRestart(backoff(5000, 30000))
+                    }
+                }
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
+                    if (usingOnDevice) {
+                        // No Bengali pack on-device: use Google online instead.
+                        getSharedPreferences("ayla", MODE_PRIVATE).edit()
+                            .putLong("wake_ondevice_failed_at",
+                                System.currentTimeMillis()).apply()
+                        consecutiveErrors = 0
+                        recreateRecognizer()
+                        scheduleRestart(800)
+                    } else if (langOverride == null) {
+                        langOverride = "bn-IN"
+                        recreateRecognizer()
+                        scheduleRestart(800)
+                    } else if (langOverride == "bn-IN") {
+                        langOverride = "en-US"
+                        recreateRecognizer()
+                        scheduleRestart(800)
+                    } else {
+                        consecutiveErrors++
+                        scheduleRestart(backoff(10000, 60000))
+                    }
+                }
+                else -> {
+                    consecutiveErrors++
+                    recreateRecognizer()
+                    scheduleRestart(backoff(3000, 30000))
+                }
             }
-            val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 450L
-            handler.postDelayed({ startListening() }, delay)
         }
         override fun onResults(results: Bundle?) {
+            handler.removeCallbacks(watchdogRunnable)
             listening = false
+            consecutiveErrors = 0
             val texts = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 .orEmpty()
@@ -141,7 +317,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             for (text in texts) {
                 if (process(text)) { handled = true; break }
             }
-            if (running) handler.postDelayed({ startListening() }, if (handled) 1600 else 350)
+            if (running) scheduleRestart(if (handled) 1800 else 900)
         }
         override fun onPartialResults(partialResults: Bundle?) {
             val texts = partialResults
@@ -151,9 +327,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 val t = normalize(text)
                 if (findWake(t) != null) {
                     if (process(text)) {
-                        try { recognizer?.cancel() } catch (e: Exception) { }
-                        listening = false
-                        if (running) handler.postDelayed({ startListening() }, 1800)
+                        cancelRecognizer()
+                        if (running) scheduleRestart(1800)
                     }
                     break
                 }
@@ -162,29 +337,73 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         override fun onEvent(eventType: Int, params: Bundle?) { }
     }
 
+    private fun errorName(error: Int): String = when (error) {
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "network timeout"
+        SpeechRecognizer.ERROR_NETWORK -> "network"
+        SpeechRecognizer.ERROR_AUDIO -> "audio"
+        SpeechRecognizer.ERROR_SERVER -> "server"
+        SpeechRecognizer.ERROR_CLIENT -> "client"
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "speech timeout"
+        SpeechRecognizer.ERROR_NO_MATCH -> "no match"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "recognizer busy"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "permission নেই"
+        SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> "বেশি request, একটু অপেক্ষা করছি"
+        SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "server disconnected"
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "language supported না"
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "language pack নেই"
+        else -> "অজানা"
+    }
+
     private fun startListening() {
-        if (!running || listening) return
+        if (!running || listening || verifying) return
+        if (!hasMicPermission()) {
+            getSharedPreferences("ayla", MODE_PRIVATE).edit()
+                .putBoolean("wake_on", false).apply()
+            recordError("মাইকের অনুমতি নেই sir, Settings থেকে Allow করো")
+            stopSelf()
+            return
+        }
+        // Never start sessions back-to-back; spacing prevents error 10.
+        val sinceLast = System.currentTimeMillis() - lastStartAt
+        if (sinceLast < 1200) {
+            scheduleRestart(1200 - sinceLast)
+            return
+        }
+        if (recognizer == null && !createRecognizer()) {
+            scheduleRestart(5000)
+            return
+        }
         val prefs = getSharedPreferences("ayla", MODE_PRIVATE)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE,
-                prefs.getString("lang", "bn-BD") ?: "bn-BD")
+                langOverride ?: prefs.getString("lang", "bn-BD") ?: "bn-BD")
             putStringArrayListExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES",
                 arrayListOf("en-US", "hi-IN", "bn-BD"))
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+            // Prefer offline/on-device recognition when a pack exists;
+            // falls back to online. Avoids server quota (error 10).
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900)
+            // Longer sessions = fewer restarts = no throttling. Partial
+            // results still trigger the wake word immediately.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 5000)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200)
         }
         try {
             recognizer?.startListening(intent)
             listening = true
+            lastStartAt = System.currentTimeMillis()
+            handler.removeCallbacks(watchdogRunnable)
+            handler.postDelayed(watchdogRunnable, 25000)
         } catch (e: Exception) {
             listening = false
-            handler.postDelayed({ startListening() }, 1200)
+            consecutiveErrors++
+            recreateRecognizer()
+            scheduleRestart(backoff(2000, 30000))
         }
     }
 
@@ -195,7 +414,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             "হোয়াটস অ্যাপ" to "হোয়াটসঅ্যাপ", "হোয়াটস্যাপ" to "হোয়াটসঅ্যাপ",
             "whats app" to "whatsapp", "you tube" to "youtube", "ইউ টিউব" to "ইউটিউব",
             "জি মেইল" to "জিমেইল", "খুলো" to "খোলো", "খুলুন" to "খোলো",
-            "ওপেন করো" to "খোলো", "open করো" to "খোলো"
+            "ওপেন করো" to "খোলো", "open করো" to "খোলো", "ওপেন" to "খোলো"
         )
         for ((a, b) in fixes) t = t.replace(a, b)
         return t.replace(Regex("[।,.!?]"), "").replace(Regex("\\s+"), " ").trim()
@@ -203,10 +422,13 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
     private fun findWake(t: String): Pair<String, String>? {
         val wakes = listOf(
-            "hey ayla", "hi ayla", "hello ayla", "hey ala", "hey allah",
-            "হেই আয়লা", "হে আয়লা", "এই আয়লা", "হ্যালো আয়লা",
-            "হেই আল্লাহ", "হেই আলা", "হেইলা", "এইলা",
-            "আয়লা", "আইলা", "আয় লা", "হে আইলা", "ayla", "aila", "ay la", "hey aila", "heila", "isla"
+            "hey ayla", "hi ayla", "hello ayla", "hey aila", "hi aila",
+            "হেই আয়লা", "হে আয়লা", "এই আয়লা", "হ্যালো আয়লা", "ও আয়লা",
+            "হেই আইলা", "হে আইলা", "এই আইলা", "হ্যালো আইলা", "ও আইলা",
+            "হেই আল্লাহ", "হে আল্লাহ", "হেই আলা", "হে আলা",
+            "hey ala", "hey allah", "হেইলা", "এইলা",
+            "আয়লা", "আইলা", "আয় লা", "আই লা",
+            "ayla", "aila", "ay la", "heila", "isla"
         )
         for (wake in wakes) {
             val index = t.indexOf(wake)
@@ -241,8 +463,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         lastHandledAt = now
         if (VoiceProfile.isEnrolled(this) && now > verifiedUntil && !verifying) {
             verifying = true
-            try { recognizer?.cancel() } catch (e: Exception) { }
-            listening = false
+            cancelRecognizer()
             speak("sir, voice যাচাই করছি। বলো: Hey AYLA")
             handler.postDelayed({
                 Thread {
@@ -260,7 +481,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                         } else {
                             speak("দুঃখিত, এই voice আমি চিনি না। শুধু sir-এর command নেব।")
                         }
-                        if (running) handler.postDelayed({ startListening() }, 1600)
+                        if (running) scheduleRestart(1600)
                     }
                 }.start()
             }, 2200)
