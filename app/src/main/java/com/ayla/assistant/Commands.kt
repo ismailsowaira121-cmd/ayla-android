@@ -10,6 +10,10 @@ object Commands {
         val t = raw.lowercase().trim()
             .replace(Regex("[।,.!?]"), "")
             .replace(Regex("\\s+"), " ")
+        Personality.detectModeCommand(t)?.let { mode ->
+            Personality.set(ctx, mode)
+            return mode.greeting
+        }
         val closeWords = listOf("close", "বন্ধ করো", "বন্ধ করে দাও", "বন্ধ", "off করো")
         val openWords = listOf("open", "খোলো", "খুলো", "চালু করো", "start")
 

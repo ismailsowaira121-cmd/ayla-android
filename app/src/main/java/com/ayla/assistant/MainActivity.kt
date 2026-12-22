@@ -17,6 +17,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +35,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -48,7 +50,7 @@ import java.util.*
 data class Msg(val text: String, val mine: Boolean)
 
 @Composable
-fun JarvisCore() {
+fun JarvisCore(accent: Color = Color(0xFF00E5FF), soft: Color = Color(0xFF80DEEA)) {
     val transition = rememberInfiniteTransition(label = "jarvis")
     val angle by transition.animateFloat(
         initialValue = 0f, targetValue = 360f,
@@ -65,13 +67,13 @@ fun JarvisCore() {
             val c = center
             val r = size.minDimension / 2f
             // outer glow ring
-            drawCircle(Color(0xFF00E5FF).copy(alpha = 0.18f * pulse), radius = r, center = c)
-            drawCircle(Color(0xFF00E5FF).copy(alpha = 0.55f), radius = r * 0.92f, center = c,
+            drawCircle(accent.copy(alpha = 0.18f * pulse), radius = r, center = c)
+            drawCircle(accent.copy(alpha = 0.55f), radius = r * 0.92f, center = c,
                 style = Stroke(width = 3f))
             // rotating arcs
             for (i in 0 until 3) {
                 drawArc(
-                    color = Color(0xFF00E5FF),
+                    color = accent,
                     startAngle = angle + i * 120f,
                     sweepAngle = 70f,
                     useCenter = false,
@@ -82,7 +84,7 @@ fun JarvisCore() {
             }
             for (i in 0 until 6) {
                 drawArc(
-                    color = Color(0xFF80DEEA).copy(alpha = 0.8f),
+                    color = soft.copy(alpha = 0.8f),
                     startAngle = -angle * 1.5f + i * 60f,
                     sweepAngle = 28f,
                     useCenter = false,
@@ -92,7 +94,7 @@ fun JarvisCore() {
                 )
             }
             // pulsing core
-            drawCircle(Color(0xFFB2EBF2), radius = r * 0.30f * pulse, center = c)
+            drawCircle(soft, radius = r * 0.30f * pulse, center = c)
             drawCircle(Color.White, radius = r * 0.17f * pulse, center = c)
         }
     }
@@ -103,6 +105,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val messages = mutableStateListOf<Msg>()
     private val status = mutableStateOf("কথা বলতে মাইকে চাপ দাও, বা লিখে পাঠাও")
     private var torchOn = false
+    private val modeState = mutableStateOf("ayla")
 
     private val voiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -149,9 +152,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
+        modeState.value = Personality.current(this).id
         loadHistory()
         if (messages.isEmpty())
-            messages.add(Msg("হ্যালো sir, আমি AYLA। আমাকে বাংলায় বলো বা লেখো।", false))
+            messages.add(Msg(Personality.current(this).greeting, false))
         setContent { AylaScreen() }
         if (intent?.getBooleanExtra("voice", false) == true) onMic()
     }
@@ -169,6 +173,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             (getSharedPreferences("ayla", MODE_PRIVATE).getString("pin", "") ?: "").isEmpty()) }
         var lang by remember { mutableStateOf(
             getSharedPreferences("ayla", MODE_PRIVATE).getString("lang", "bn-BD") ?: "bn-BD") }
+        var modeId by modeState
+        val mode = Personality.byId(modeId)
+        val accent = Color(mode.accent)
+        val soft = Color(mode.soft)
         Column(
             Modifier.fillMaxSize().background(Color(0xFF050B18)).padding(start=16.dp,end=16.dp,top=96.dp,bottom=16.dp)
         ) {
@@ -188,16 +196,35 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("AYLA", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00E5FF))
-                Spacer(Modifier.width(10.dp))
-                Text("PERSONAL AI ASSISTANT", color = Color.Gray, fontSize = 11.sp)
+                Text("AYLA 2.0", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { showKey = !showKey }) { Text("⚙️ Settings", color = Color(0xFF80DEEA)) }
                 TextButton(onClick = { messages.clear(); saveHistory(); status.value = "হিস্ট্রি মুছে দিলাম" }) { Text("🗑 History", color = Color(0xFF80DEEA)) }
             }
-            JarvisCore()
-            Text("J.A.R.V.I.S. MODE", color = Color(0xFF00E5FF), fontSize = 11.sp,
+            JarvisCore(accent, soft)
+            Text(mode.label + " MODE • AYLA 2.0", color = accent, fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Personality.modes.forEach { m ->
+                    val selected = m.id == modeId
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) Color(m.accent) else Color(0xFF101B30),
+                        modifier = Modifier.weight(1f).clickable {
+                            Personality.set(this@MainActivity, m)
+                            modeId = m.id
+                            reply(m.greeting)
+                        }
+                    ) {
+                        Text(m.label, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            color = if (selected) Color.Black else Color(m.soft),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             if (showKey) {
               Column(Modifier.heightIn(max = 560.dp)
                   .verticalScroll(rememberScrollState())) {
@@ -371,7 +398,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Spacer(Modifier.width(8.dp))
                 Button(onClick = { onMic() }, shape = CircleShape,
                     modifier = Modifier.size(56.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C4DFF))
+                    colors = ButtonDefaults.buttonColors(containerColor = accent)
                 ) { Text("🎤", fontSize = 22.sp) }
             }
         }
@@ -444,6 +471,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun localCommand(text: String): String? {
+        Personality.detectModeCommand(normalizeCmd(text))?.let { m ->
+            Personality.set(this, m)
+            modeState.value = m.id
+            return m.greeting
+        }
         Commands.handle(this, normalizeCmd(text))?.let { return it }
         val t = normalizeCmd(text)
         val custom = getSharedPreferences("ayla", MODE_PRIVATE).getString("custom_cmds", "") ?: ""
@@ -480,9 +512,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         return when {
             t.contains("হ্যালো") || t.contains("hello") || t.contains("সালাম") ->
-                "হ্যালো sir, আমি AYLA। কেমন আছো?"
+                Personality.current(this).greeting
             t.contains("তোমার নাম") || t.contains("নাম কী") ->
-                "আমার নাম AYLA, তোমার ব্যক্তিগত AI সহকারী।"
+                "আমি AYLA 2.0, এখন " + Personality.current(this).label +
+                    " mode-এ আছি sir।"
             t.contains("কেমন আছ") -> "আমি ভালো আছি। তুমি কেমন আছো?"
             t.contains("কয়টা") || t.contains("সময়") ->
                 "এখন সময় " + SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date())
@@ -550,7 +583,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val body = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray()
                     .put(JSONObject().put("text",
-                        "তুমি AYLA, sir-এর ব্যক্তিগত AI সহকারী। তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না। বাংলায় ছোট করে উত্তর দাও।"))))
+                        Personality.current(this@MainActivity).systemPrompt))))
                 .put("contents", JSONArray().put(JSONObject()
                     .put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -566,7 +599,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun speak(text: String) {
+        val mode = Personality.current(this)
         tts?.language = Locale("bn", "BD")
+        tts?.setPitch(mode.pitch)
+        tts?.setSpeechRate(mode.rate)
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla")
     }
 

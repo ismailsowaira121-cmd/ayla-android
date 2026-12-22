@@ -489,7 +489,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         }
         if (command.isEmpty() || command == "শোনো" || command == "শুনছো") {
             awaitingUntil = now + 12000
-            speak("বলো sir, শুনছি")
+            speak(Personality.current(this).listenLine)
             return true
         }
         awaitingUntil = 0L
@@ -581,9 +581,10 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 "sir, আজ " +
                     SimpleDateFormat("EEEE, d MMMM yyyy", Locale("bn", "BD")).format(Date())
             command.contains("হ্যালো") || command.contains("hello") || command.contains("সালাম") ->
-                "হ্যালো sir, আমি AYLA। কেমন আছো?"
+                Personality.current(this).greeting
             command.contains("তোমার নাম") || command.contains("নাম কী") ->
-                "আমার নাম AYLA, তোমার ব্যক্তিগত AI সহকারী।"
+                "আমি AYLA 2.0, এখন " + Personality.current(this).label +
+                    " mode-এ আছি sir।"
             else -> null
         }
 
@@ -633,8 +634,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             val body = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray()
                     .put(JSONObject().put("text",
-                        "তুমি AYLA, sir-এর ব্যক্তিগত AI সহকারী। তাঁকে sir বলে ডাকবে, " +
-                            "Mohammad নামে ডাকবে না। বাংলায় ছোট করে উত্তর দাও।"))))
+                        Personality.current(this@WakeWordService).systemPrompt))))
                 .put("contents", JSONArray().put(JSONObject()
                     .put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -650,7 +650,10 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun speak(text: String) {
+        val mode = Personality.current(this)
         tts?.language = Locale("bn", "BD")
+        tts?.setPitch(mode.pitch)
+        tts?.setSpeechRate(mode.rate)
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla-wake")
     }
 }
