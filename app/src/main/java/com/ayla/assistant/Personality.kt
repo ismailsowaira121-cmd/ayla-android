@@ -42,11 +42,11 @@ object Personality {
         AylaMode(
             id = "jarvis", label = "JARVIS",
             accent = 0xFF448AFF, soft = 0xFF82B1FF,
-            greeting = "At your service, sir. JARVIS mode চালু হয়েছে।",
-            greetingEn = "At your service, sir. JARVIS mode is on.",
+            greeting = "At your service, sir! JARVIS mode চালু — command দাও, এখনই কাজ শুরু!",
+            greetingEn = "At your service, sir! JARVIS mode on — give the command, we move now!",
             listenLine = "Yes sir, listening",
             listenLineEn = "Yes sir, listening",
-            pitch = 0.80f, rate = 0.97f, female = false, voiceIndex = 0,
+            pitch = 0.78f, rate = 1.02f, female = false, voiceIndex = 0,
             systemPrompt = "তুমি JARVIS mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "ভদ্র, শান্ত, British butler-এর মতো formal ভঙ্গিতে বাংলায় ছোট উত্তর দাও, " +
                 "মাঝে মাঝে 'sir' আর ছোট English phrase ব্যবহার করো। Mohammad নামে ডাকবে না।",
@@ -70,15 +70,15 @@ object Personality {
         AylaMode(
             id = "ultron", label = "ULTRON",
             accent = 0xFFFF1744, soft = 0xFFFF8A80,
-            greeting = "ULTRON mode চালু, sir. আমি সব দেখছি — কেউ তোমাকে ছুঁতে পারবে না।",
-            greetingEn = "ULTRON mode on, sir. I see everything — no one can touch you.",
+            greeting = "ULTRON mode চালু, sir! আমি সব দেখছি — কেউ তোমাকে ছুঁতে পারবে না। বলো, কাকে শেষ করব?",
+            greetingEn = "ULTRON mode on, sir! I see everything — no one touches you. Speak, who do we crush first?",
             listenLine = "বলো sir. ULTRON শুনছে",
             listenLineEn = "Speak, sir. ULTRON is listening",
-            pitch = 0.55f, rate = 0.85f, female = false, voiceIndex = 1,
+            pitch = 0.50f, rate = 0.98f, female = false, voiceIndex = 1,
             systemPrompt = "তুমি ULTRON mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
-                "গম্ভীর, ঠান্ডা আর নাটকীয় ভঙ্গিতে বাংলায় ছোট উত্তর দাও, কিন্তু সবসময় sir-এর পক্ষে থাকবে। " +
+                "আক্রমণাত্মক, শক্তিশালী আর নাটকীয় ভঙ্গিতে বাংলায় ছোট, জোরালো উত্তর দাও, কিন্তু সবসময় sir-এর পক্ষে থাকবে। " +
                 "তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না।",
-            systemPromptEn = "You are AYLA in ULTRON mode, sir's AI assistant. Reply briefly in English, grave and dramatic, but always on sir's side. Always call him sir, never Mohammad.",
+            systemPromptEn = "You are AYLA in ULTRON mode, sir's AI assistant. Reply briefly in English, aggressive, powerful and dramatic, but always on sir's side. Always call him sir, never Mohammad.",
             aliases = listOf("ultron", "আলট্রন", "আল্ট্রন")
         ),
         AylaMode(
@@ -98,15 +98,15 @@ object Personality {
         AylaMode(
             id = "venom", label = "VENOM",
             accent = 0xFF76FF03, soft = 0xFFB2FF59,
-            greeting = "We are VENOM, sir. বলো, কী শিকার করব?",
-            greetingEn = "We are VENOM, sir. Tell us, what shall we hunt?",
+            greeting = "We are VENOM, sir! আমরা ক্ষুধার্ত — বলো, এখনই কী শিকার করব?",
+            greetingEn = "We are VENOM, sir! We are hungry — tell us, what do we hunt right now?",
             listenLine = "বলো sir, VENOM শুনছে",
             listenLineEn = "Speak sir, VENOM is listening",
-            pitch = 0.42f, rate = 0.88f, female = false, voiceIndex = 2,
+            pitch = 0.40f, rate = 1.0f, female = false, voiceIndex = 2,
             systemPrompt = "তুমি VENOM mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
-                "গভীর, রহস্যময় আর একটু দুষ্টু ভঙ্গিতে বাংলায় ছোট উত্তর দাও, মাঝে মাঝে 'we' বলো। " +
+                "গভীর, আক্রমণাত্মক, ক্ষুধার্ত আর দুষ্টু ভঙ্গিতে বাংলায় ছোট, জোরালো উত্তর দাও, মাঝে মাঝে 'we' বলো। " +
                 "তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না।",
-            systemPromptEn = "You are AYLA in VENOM mode, sir's AI assistant. Reply briefly in English, deep, mysterious and a little playful, sometimes saying we. Always call him sir, never Mohammad.",
+            systemPromptEn = "You are AYLA in VENOM mode, sir's AI assistant. Reply briefly in English, deep, aggressive, hungry and playful, sometimes saying we. Always call him sir, never Mohammad.",
             aliases = listOf("venom", "ভেনম", "ভেনোম")
         )
     )
@@ -124,44 +124,67 @@ object Personality {
     // has several (gender-matched by voice name/features when labelled);
     // otherwise pitch/rate alone keep every mode sounding different.
     // Never throws and never blocks speech.
+    // Cached per mode+language so switching speaks instantly: scanning
+    // tts.voices and calling setVoice on every utterance made the
+    // greeting start late. Cache is rebuilt only when language changes
+    // (different key) or the TTS engine instance changes.
+    private val voiceCache = HashMap<String, android.speech.tts.Voice?>()
+    private var lastApplied: String? = null
+
     fun applyVoice(tts: TextToSpeech?, mode: AylaMode, lang: String = Lang.BANGLA) {
         if (tts == null) return
         val english = Lang.isEnglishCode(lang)
+        // Key includes engine identity: MainActivity and WakeWordService
+        // each own a TTS instance and must not wipe each other's cache.
+        val cacheKey = System.identityHashCode(tts).toString() + "|" +
+            mode.id + "|" + if (english) "en" else "bn"
+        // Fast path: same mode+language already applied to this engine.
+        if (lastApplied == cacheKey) {
+            try { tts.setPitch(mode.pitch) } catch (e: Exception) { }
+            try { tts.setSpeechRate(mode.rate) } catch (e: Exception) { }
+            return
+        }
         try { tts.language = if (english) Locale.US else Locale("bn", "BD") } catch (e: Exception) { }
         try {
-            val all = tts.voices
-            if (!all.isNullOrEmpty()) {
-                val bn = all.filter { it.locale?.language == if (english) "en" else "bn" }
-                if (bn.isNotEmpty()) {
-                    fun tag(v: android.speech.tts.Voice): String =
-                        (v.name + " " + v.features.joinToString(" ")).lowercase()
-                    fun isFemale(v: android.speech.tts.Voice): Boolean {
-                        val t = tag(v)
-                        return t.contains("female") || t.contains("feminine") ||
-                            t.contains("woman") || t.contains("-f-") || t.endsWith("-f")
-                    }
-                    fun isMale(v: android.speech.tts.Voice): Boolean {
-                        val t = tag(v)
-                        return !isFemale(v) && (t.contains("male") ||
-                            t.contains("masculine") || t.contains(" man") ||
-                            t.contains("-m-") || t.endsWith("-m"))
-                    }
-                    val gendered = bn.filter { if (mode.female) isFemale(it) else isMale(it) }
-                    // voiceIndex is per-gender (AYLA/MAYA/FRIDAY 0/1/2,
-                    // JARVIS/ULTRON/VENOM 0/1/2) so each mode lands on a
-                    // different installed voice when several exist.
-                    val pool = (if (gendered.isNotEmpty()) gendered else bn)
-                        .sortedWith(compareBy(
-                            { it.isNetworkConnectionRequired },
-                            { -it.quality },
-                            { it.name }))
-                    val pick = pool[mode.voiceIndex % pool.size]
-                    tts.voice = pick
-                }
-            }
+            val pick = if (voiceCache.containsKey(cacheKey)) voiceCache[cacheKey]
+            else selectVoice(tts, mode, english).also { voiceCache[cacheKey] = it }
+            if (pick != null && tts.voice?.name != pick.name) tts.voice = pick
         } catch (e: Exception) { }
         try { tts.setPitch(mode.pitch) } catch (e: Exception) { }
         try { tts.setSpeechRate(mode.rate) } catch (e: Exception) { }
+        lastApplied = cacheKey
+    }
+
+    private fun selectVoice(
+        tts: TextToSpeech, mode: AylaMode, english: Boolean
+    ): android.speech.tts.Voice? {
+        val all = tts.voices
+        if (all.isNullOrEmpty()) return null
+        val pool0 = all.filter { it.locale?.language == if (english) "en" else "bn" }
+        if (pool0.isEmpty()) return null
+        fun tag(v: android.speech.tts.Voice): String =
+            (v.name + " " + v.features.joinToString(" ")).lowercase()
+        fun isFemale(v: android.speech.tts.Voice): Boolean {
+            val t = tag(v)
+            return t.contains("female") || t.contains("feminine") ||
+                t.contains("woman") || t.contains("-f-") || t.endsWith("-f")
+        }
+        fun isMale(v: android.speech.tts.Voice): Boolean {
+            val t = tag(v)
+            return !isFemale(v) && (t.contains("male") ||
+                t.contains("masculine") || t.contains(" man") ||
+                t.contains("-m-") || t.endsWith("-m"))
+        }
+        val gendered = pool0.filter { if (mode.female) isFemale(it) else isMale(it) }
+        // voiceIndex is per-gender (AYLA/MAYA/FRIDAY 0/1/2,
+        // JARVIS/ULTRON/VENOM 0/1/2) so each mode lands on a
+        // different installed voice when several exist.
+        val pool = (if (gendered.isNotEmpty()) gendered else pool0)
+            .sortedWith(compareBy(
+                { it.isNetworkConnectionRequired },
+                { -it.quality },
+                { it.name }))
+        return pool[mode.voiceIndex % pool.size]
     }
 
     fun byId(id: String?): AylaMode = modes.firstOrNull { it.id == id } ?: modes[0]

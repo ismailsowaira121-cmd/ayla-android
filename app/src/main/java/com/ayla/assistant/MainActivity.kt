@@ -439,9 +439,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun reply(text: String) {
+        // Speak FIRST so a mode switch talks back instantly; chat list
+        // and history persistence must not delay the greeting.
+        speak(text)
         messages.add(Msg(text, false)); saveHistory()
         status.value = Lang.pick(this, "কথা বলতে মাইকে চাপ দাও, বা লিখে পাঠাও", "Tap the mic to talk, or type a message")
-        speak(text)
     }
 
     private fun normalizeCmd(raw: String): String {
@@ -581,7 +583,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onInit(statusCode: Int) {
         if (statusCode == TextToSpeech.SUCCESS) {
             ttsReady = true
-            Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
+            // Pre-warm: cache every mode's voice now so the first switch
+            // to any mode speaks with zero voice-scan delay.
+            val lang = Lang.current(this)
+            Personality.modes.forEach { Personality.applyVoice(tts, it, lang) }
+            Personality.applyVoice(tts, Personality.current(this), lang)
             pendingSpeak?.let { pendingSpeak = null; speak(it) }
         }
     }

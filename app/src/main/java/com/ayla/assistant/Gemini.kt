@@ -12,14 +12,15 @@ import java.net.URL
 // Fixes for "No reply from Gemini" with a valid-looking key:
 //  - Key goes in the x-goog-api-key header (required/recommended for the
 //    newer AQ. auth keys), not the ?key= URL parameter.
-//  - Current model gemini-2.5-flash, falling back to gemini-2.0-flash
-//    only if the model is not found (404).
+//  - Current model gemini-3.8-flash (per Google 404 guidance Dec 23,
+//    2026: gemini-2.0-flash no longer available), falling back to
+//    gemini-2.5-flash only if the model is not found (404).
 //  - HTTP errors are surfaced with code + Google's message instead of
 //    being swallowed into one generic line, so the real problem
 //    (invalid key, quota, model, no internet) is visible.
 // The key itself is never logged or included in any message.
 object Gemini {
-    private val models = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+    private val models = listOf("gemini-3.8-flash", "gemini-2.5-flash")
 
     fun cleanKey(raw: String): String = raw.filter { !it.isWhitespace() }
 
@@ -55,8 +56,13 @@ object Gemini {
 
     private class HttpError(val code: Int, message: String) : Exception(message)
 
-    private fun sanitize(text: String, key: String): String =
-        text.replace(key, "***").take(140)
+    private fun sanitize(text: String, key: String): String {
+        val clean = text.replace(key, "***").trim()
+        if (clean.length <= 160) return clean
+        val cut = clean.take(160)
+        val end = maxOf(cut.lastIndexOf(". "), cut.lastIndexOf(" "))
+        return (if (end > 60) cut.take(end + 1) else cut).trim() + "…"
+    }
 
     private fun errorLine(ctx: Context, code: Int, detail: String): String {
         val hint = when (code) {

@@ -105,7 +105,9 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
-            Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
+            val lang = Lang.current(this)
+            Personality.modes.forEach { Personality.applyVoice(tts, it, lang) }
+            Personality.applyVoice(tts, Personality.current(this), lang)
             pendingSpeak?.let { pendingSpeak = null; speak(it) }
         }
     }
