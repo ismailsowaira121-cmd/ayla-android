@@ -8,12 +8,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -23,7 +25,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
@@ -36,6 +41,71 @@ import kotlin.math.sin
 // clock stops in background), so there is no background battery drain.
 @Composable
 fun PersonalityCore(mode: AylaMode) {
+    // Actual approved logo artwork (LogoArt), animated: continuous
+    // rotation (speed/direction per mode), breathing scale pulse and a
+    // pulsing glow halo behind. Canvas core remains as decode fallback.
+    val bmp = remember(mode.id) { LogoArt.bitmap(mode.id) }
+    if (bmp == null) { PersonalityCoreCanvas(mode); return }
+    key(mode.id) {
+        val spinMs = when (mode.id) {
+            "friday" -> 6000
+            "jarvis" -> 14000
+            "venom" -> 18000
+            "ultron" -> 24000
+            "maya" -> 26000
+            else -> 20000 // ayla
+        }
+        val dir = if (mode.id == "maya" || mode.id == "venom") -1f else 1f
+        val pulseMs = when (mode.id) {
+            "friday" -> 700
+            "ultron" -> 1600
+            "venom" -> 1300
+            "maya" -> 2200
+            "ayla" -> 2000
+            else -> 1400
+        }
+        val transition = rememberInfiniteTransition(label = "logo-" + mode.id)
+        val angle by transition.animateFloat(
+            initialValue = 0f, targetValue = 360f * dir,
+            animationSpec = infiniteRepeatable(tween(spinMs, easing = LinearEasing), RepeatMode.Restart),
+            label = "logo-spin"
+        )
+        val pulse by transition.animateFloat(
+            initialValue = 0f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(pulseMs, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "logo-pulse"
+        )
+        val accent = Color(mode.accent)
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(170.dp)) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accent.copy(alpha = 0.28f + 0.22f * pulse),
+                            accent.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = center, radius = size.minDimension / 2f
+                    ),
+                    radius = size.minDimension / 2f
+                )
+            }
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = mode.label + " logo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(150.dp).graphicsLayer {
+                    rotationZ = angle
+                    val sc = 0.97f + 0.05f * pulse
+                    scaleX = sc; scaleY = sc
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun PersonalityCoreCanvas(mode: AylaMode) {
     // Restart the animation clock when the mode changes so speed/design
     // switch instantly on chip tap or voice mode command.
     key(mode.id) {
