@@ -186,6 +186,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
               Column(Modifier.heightIn(max = 560.dp)
                   .verticalScroll(rememberScrollState())) {
                 Text("শুধু এই ৩টা ধাপ করো sir, বাকি সব নিচে।", color = Color(0xFF80DEEA), fontWeight = FontWeight.Bold)
+                val pkgInfo = try { packageManager.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
+                Text("AYLA Build " + (pkgInfo?.versionCode ?: 3) +
+                    " · version " + (pkgInfo?.versionName ?: "2.0.1"),
+                    color = Color(0xFF80DEEA), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Button(onClick = {
                     try { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) { }
                 }, modifier = Modifier.fillMaxWidth()) {
