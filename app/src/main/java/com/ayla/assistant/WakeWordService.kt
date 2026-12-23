@@ -69,6 +69,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
     override fun onCreate() {
         super.onCreate()
+        Lang.current(this) // migrate old Hindi value to Bangla once
         tts = TextToSpeech(this, this)
         startAsForeground()
         acquireWakeLock()
@@ -79,7 +80,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         if (available && createRecognizer()) {
             scheduleRestart(600)
         } else {
-            speak("sir, এই ফোনে ভয়েস শোনার ব্যবস্থা পাইনি")
+            speak(Lang.pick(this, "sir, এই ফোনে ভয়েস শোনার ব্যবস্থা পাইনি", "Sir, voice recognition is not available on this phone"))
             stopSelf()
         }
     }
@@ -100,7 +101,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) Personality.applyVoice(tts, Personality.current(this))
+        if (status == TextToSpeech.SUCCESS) Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
     }
 
     private fun acquireWakeLock() {
@@ -199,8 +200,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification: Notification = Notification.Builder(this, channelId)
-            .setContentTitle("AYLA শুনছে")
-            .setContentText("বলো: Hey AYLA")
+            .setContentTitle(Lang.pick(this, "AYLA শুনছে", "AYLA is listening"))
+            .setContentText(Lang.pick(this, "বলো: Hey AYLA", "Say: Hey AYLA"))
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentIntent(openIntent)
             .setOngoing(true)
@@ -282,11 +283,12 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                         recreateRecognizer()
                         scheduleRestart(800)
                     } else if (langOverride == null) {
-                        langOverride = "bn-IN"
+                        // Saved language pack missing: try close variant, then other language.
+                        langOverride = if (Lang.isEnglish(this@WakeWordService)) "en-GB" else "bn-IN"
                         recreateRecognizer()
                         scheduleRestart(800)
-                    } else if (langOverride == "bn-IN") {
-                        langOverride = "en-US"
+                    } else if (langOverride == "bn-IN" || langOverride == "en-GB") {
+                        langOverride = if (Lang.isEnglish(this@WakeWordService)) "bn-BD" else "en-US"
                         recreateRecognizer()
                         scheduleRestart(800)
                     } else {
@@ -378,9 +380,9 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE,
-                langOverride ?: prefs.getString("lang", "bn-BD") ?: "bn-BD")
+                langOverride ?: Lang.recognizerLang(this@WakeWordService))
             putStringArrayListExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES",
-                arrayListOf("en-US", "hi-IN", "bn-BD"))
+                Lang.additionalLangs(this@WakeWordService))
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             // Prefer offline/on-device recognition when a pack exists;
@@ -464,7 +466,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         if (VoiceProfile.isEnrolled(this) && now > verifiedUntil && !verifying) {
             verifying = true
             cancelRecognizer()
-            speak("sir, voice যাচাই করছি। বলো: Hey AYLA")
+            speak(Lang.pick(this, "sir, voice যাচাই করছি। বলো: Hey AYLA", "Sir, verifying your voice. Say: Hey AYLA"))
             handler.postDelayed({
                 Thread {
                     val ok = VoiceProfile.verify(this)
@@ -474,12 +476,12 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                             verifiedUntil = System.currentTimeMillis() + 5 * 60 * 1000
                             if (command.isEmpty()) {
                                 awaitingUntil = System.currentTimeMillis() + 12000
-                                speak("চিনেছি sir, বলো শুনছি")
+                                speak(Lang.pick(this, "চিনেছি sir, বলো শুনছি", "Recognized you, sir. I am listening"))
                             } else {
                                 execute(command)
                             }
                         } else {
-                            speak("দুঃখিত, এই voice আমি চিনি না। শুধু sir-এর command নেব।")
+                            speak(Lang.pick(this, "দুঃখিত, এই voice আমি চিনি না। শুধু sir-এর command নেব।", "Sorry, I do not recognize this voice. I only take sir's commands."))
                         }
                         if (running) scheduleRestart(1600)
                     }
@@ -487,9 +489,9 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             }, 2200)
             return true
         }
-        if (command.isEmpty() || command == "শোনো" || command == "শুনছো") {
+        if (command.isEmpty() || command == "শোনো" || command == "শুনছো" || command == "listen") {
             awaitingUntil = now + 12000
-            speak(Personality.current(this).listenLine)
+            speak(Personality.listenLine(Personality.current(this), Lang.current(this)))
             return true
         }
         awaitingUntil = 0L
@@ -513,78 +515,81 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                     "gmail" -> listOf("com.google.android.gm")
                     else -> listOf(app)
                 }
-                speak(if (openFirst(pkgs)) "Sure sir, open করছি" else "অ্যাপটা পাইনি sir")
+                speak(if (openFirst(pkgs)) Lang.pick(this, "Sure sir, open করছি", "Sure sir, opening it") else Lang.pick(this, "অ্যাপটা পাইনি sir", "I could not find that app, sir"))
                 return
             }
         }
 
         val reply: String? = when {
             command.contains("facebook") || command.contains("ফেসবুক") ->
-                if (openFirst(listOf("com.facebook.katana"))) "Sure sir, Facebook open করছি"
-                else "Facebook এই ফোনে পাইনি sir"
+                if (openFirst(listOf("com.facebook.katana"))) Lang.pick(this, "Sure sir, Facebook open করছি", "Sure sir, opening Facebook")
+                else Lang.pick(this, "Facebook এই ফোনে পাইনি sir", "Facebook is not on this phone, sir")
             command.contains("youtube") || command.contains("ইউটিউব") ->
-                if (openFirst(listOf("com.google.android.youtube"))) "Sure sir, YouTube open করছি"
-                else "YouTube এই ফোনে পাইনি sir"
+                if (openFirst(listOf("com.google.android.youtube"))) Lang.pick(this, "Sure sir, YouTube open করছি", "Sure sir, opening YouTube")
+                else Lang.pick(this, "YouTube এই ফোনে পাইনি sir", "YouTube is not on this phone, sir")
             command.contains("whatsapp") || command.contains("হোয়াটসঅ্যাপ") ->
-                if (openFirst(listOf("com.whatsapp.w4b", "com.whatsapp"))) "Sure sir, WhatsApp open করছি"
-                else "WhatsApp এই ফোনে পাইনি sir"
+                if (openFirst(listOf("com.whatsapp.w4b", "com.whatsapp"))) Lang.pick(this, "Sure sir, WhatsApp open করছি", "Sure sir, opening WhatsApp")
+                else Lang.pick(this, "WhatsApp এই ফোনে পাইনি sir", "WhatsApp is not on this phone, sir")
             command.contains("gmail") || command.contains("জিমেইল") ->
-                if (openFirst(listOf("com.google.android.gm"))) "Sure sir, Gmail open করছি"
-                else "Gmail এই ফোনে পাইনি sir"
+                if (openFirst(listOf("com.google.android.gm"))) Lang.pick(this, "Sure sir, Gmail open করছি", "Sure sir, opening Gmail")
+                else Lang.pick(this, "Gmail এই ফোনে পাইনি sir", "Gmail is not on this phone, sir")
             command.contains("ক্যামেরা") || command.contains("camera") -> {
                 try {
                     startActivity(Intent("android.media.action.IMAGE_CAPTURE")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    "Sure sir, ক্যামেরা open করছি"
-                } catch (e: Exception) { "ক্যামেরা খোলা গেল না sir" }
+                    Lang.pick(this, "Sure sir, ক্যামেরা open করছি", "Sure sir, opening Camera")
+                } catch (e: Exception) { Lang.pick(this, "ক্যামেরা খোলা গেল না sir", "Could not open Camera, sir") }
             }
             command.contains("সেটিংস") || command.contains("settings") -> {
                 startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                "Sure sir, সেটিংস open করছি"
+                Lang.pick(this, "Sure sir, সেটিংস open করছি", "Sure sir, opening Settings")
             }
             command.contains("wifi") || command.contains("ওয়াইফাই") -> {
                 startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                "Sure sir, Wi-Fi settings open করছি"
+                Lang.pick(this, "Sure sir, Wi-Fi settings open করছি", "Sure sir, opening Wi-Fi settings")
             }
             command.contains("bluetooth") || command.contains("ব্লুটুথ") -> {
                 startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                "Sure sir, Bluetooth settings open করছি"
+                Lang.pick(this, "Sure sir, Bluetooth settings open করছি", "Sure sir, opening Bluetooth settings")
             }
             command.contains("ম্যাপ") || command.contains("maps") -> {
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW,
                         Uri.parse("geo:0,0?q=" + Uri.encode(command)))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    "Sure sir, Maps open করছি"
-                } catch (e: Exception) { "Maps খোলা গেল না sir" }
+                    Lang.pick(this, Lang.pick(this, "Sure sir, Maps open করছি", "Sure sir, opening Maps"), "Sure sir, opening Maps")
+                } catch (e: Exception) { Lang.pick(this, "Maps খোলা গেল না sir", "Could not open Maps, sir") }
             }
             command.contains("টর্চ") || command.contains("ফ্ল্যাশ") || command.contains("torch") -> {
                 try {
                     val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
                     torchOn = !torchOn
                     cm.setTorchMode(cm.cameraIdList[0], torchOn)
-                    if (torchOn) "Sure sir, টর্চ জ্বালালাম" else "Sure sir, টর্চ বন্ধ করলাম"
-                } catch (e: Exception) { "টর্চ চালু করা গেল না sir" }
+                    if (torchOn) Lang.pick(this, "Sure sir, টর্চ জ্বালালাম", "Sure sir, torch on") else Lang.pick(this, "Sure sir, টর্চ বন্ধ করলাম", "Sure sir, torch off")
+                } catch (e: Exception) { Lang.pick(this, "টর্চ চালু করা গেল না sir", "Could not turn on the torch, sir") }
             }
             command.contains("ব্যাটারি") || command.contains("battery") -> {
                 val bm = getSystemService(BATTERY_SERVICE) as BatteryManager
-                "sir, ব্যাটারি " +
-                    bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + "%"
+                Lang.pick(this, "sir, ব্যাটারি ", "Sir, battery is ") +
+                    bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) +
+                    Lang.pick(this, "%", " percent")
             }
             command.contains("কয়টা") || command.contains("সময়") || command.contains("time") ->
-                "sir, এখন সময় " +
+                Lang.pick(this, "sir, এখন সময় ", "Sir, the time is ") +
                     SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date())
             command.contains("তারিখ") || command.contains("আজ কী বার") ->
-                "sir, আজ " +
-                    SimpleDateFormat("EEEE, d MMMM yyyy", Locale("bn", "BD")).format(Date())
+                Lang.pick(this, "sir, আজ ", "Sir, today is ") +
+                    SimpleDateFormat("EEEE, d MMMM yyyy",
+                        if (Lang.isEnglish(this)) Locale.ENGLISH else Locale("bn", "BD")).format(Date())
             command.contains("হ্যালো") || command.contains("hello") || command.contains("সালাম") ->
-                Personality.current(this).greeting
+                Personality.greeting(Personality.current(this), Lang.current(this))
             command.contains("তোমার নাম") || command.contains("নাম কী") ->
-                "আমি AYLA 2.0, এখন " + Personality.current(this).label +
-                    " mode-এ আছি sir।"
+                Lang.pick(this,
+                    "আমি AYLA 2.0, এখন " + Personality.current(this).label + " mode-এ আছি sir।",
+                    "I am AYLA 2.0, currently in " + Personality.current(this).label + " mode, sir.")
             else -> null
         }
 
@@ -595,10 +600,10 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
         val key = prefs.getString("gemini_key", "") ?: ""
         if (key.isEmpty()) {
-            speak("sir, এই কমান্ডটা বুঝিনি। AYLA অ্যাপে Gemini key বসালে উত্তর দিতে পারব।")
+            speak(Lang.pick(this, "sir, এই কমান্ডটা বুঝিনি। AYLA অ্যাপে Gemini key বসালে উত্তর দিতে পারব।", "Sir, I did not understand that command. Add a Gemini key in the AYLA app and I can answer."))
             return
         }
-        speak("ভাবছি sir")
+        speak(Lang.pick(this, "ভাবছি sir", "Thinking, sir"))
         Thread {
             val answer = askGemini(key, command)
             handler.post { speak(answer) }
@@ -634,7 +639,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             val body = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray()
                     .put(JSONObject().put("text",
-                        Personality.current(this@WakeWordService).systemPrompt))))
+                        Personality.systemPrompt(Personality.current(this@WakeWordService), Lang.current(this@WakeWordService))))))
                 .put("contents", JSONArray().put(JSONObject()
                     .put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -645,12 +650,12 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 .getJSONObject("content").getJSONArray("parts")
                 .getJSONObject(0).getString("text")
         } catch (e: Exception) {
-            "sir, Gemini থেকে উত্তর পাইনি। ইন্টারনেট আর API key ঠিক আছে কিনা দেখো।"
+            Lang.pick(this@WakeWordService, "sir, Gemini থেকে উত্তর পাইনি। ইন্টারনেট আর API key ঠিক আছে কিনা দেখো।", "No reply from Gemini, sir. Please check internet and API key.")
         }
     }
 
     private fun speak(text: String) {
-        Personality.applyVoice(tts, Personality.current(this))
+        Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla-wake")
     }
 }

@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val text = result.data
             ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             ?.firstOrNull().orEmpty()
-        if (text.isEmpty()) status.value = "শুনতে পাইনি, আবার চাপ দাও"
+        if (text.isEmpty()) status.value = Lang.pick(this, "শুনতে পাইনি, আবার চাপ দাও", "I did not hear that, tap again sir")
         else handle(text)
     }
 
@@ -152,10 +152,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
+        Lang.current(this) // migrate old Hindi value to Bangla once
         modeState.value = Personality.current(this).id
         loadHistory()
         if (messages.isEmpty())
-            messages.add(Msg(Personality.current(this).greeting, false))
+            messages.add(Msg(Personality.greeting(Personality.current(this), Lang.current(this)), false))
         setContent { AylaScreen() }
         if (intent?.getBooleanExtra("voice", false) == true) onMic()
     }
@@ -171,8 +172,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         var pinInput by remember { mutableStateOf("") }
         var unlocked by remember { mutableStateOf(
             (getSharedPreferences("ayla", MODE_PRIVATE).getString("pin", "") ?: "").isEmpty()) }
-        var lang by remember { mutableStateOf(
-            getSharedPreferences("ayla", MODE_PRIVATE).getString("lang", "bn-BD") ?: "bn-BD") }
+        var lang by remember { mutableStateOf(Lang.current(this@MainActivity)) }
+        var pendingLang by remember { mutableStateOf(lang) }
         var modeId by modeState
         val mode = Personality.byId(modeId)
         val accent = Color(mode.accent)
@@ -204,6 +205,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             JarvisCore(accent, soft)
             Text(mode.label + " MODE • AYLA 2.0", color = accent, fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Text(if (Lang.isEnglishCode(lang)) "Language: English ✓ saved" else "ভাষা: বাংলা ✓ সেভ করা",
+                color = Color.Gray, fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.CenterHorizontally))
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Personality.modes.forEach { m ->
@@ -214,7 +218,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         modifier = Modifier.weight(1f).clickable {
                             Personality.set(this@MainActivity, m)
                             modeId = m.id
-                            reply(m.greeting)
+                            reply(Personality.greeting(m, Lang.current(this@MainActivity)))
                         }
                     ) {
                         Text(m.label, fontSize = 10.sp, fontWeight = FontWeight.Bold,
@@ -352,14 +356,29 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     getSharedPreferences("ayla", MODE_PRIVATE).edit().putString("pin", pinInput.trim()).apply()
                     status.value = if (pinInput.isBlank()) "PIN লক বন্ধ" else "PIN লক চালু"
                 }, modifier = Modifier.fillMaxWidth()) { Text("PIN সেভ করো") }
+                Text("ভাষা / Language — একবার সেভ করলেই থাকবে, আবার সেভ করতে হবে না। শুধু বদলালে সেভ করো।",
+                    color = Color(0xFF80DEEA), fontSize = 13.sp)
+                Text(if (Lang.isEnglishCode(lang)) "Saved language: English ✓" else "সেভ করা ভাষা: বাংলা ✓",
+                    color = Color.White, fontWeight = FontWeight.Bold)
                 Row {
-                    listOf("bn-BD" to "বাংলা", "hi-IN" to "हिन्दी", "en-US" to "English").forEach { (code, label) ->
-                        Button(onClick = {
-                            lang = code
-                            getSharedPreferences("ayla", MODE_PRIVATE).edit().putString("lang", code).apply()
-                            status.value = "ভাষা: $label"
-                        }, modifier = Modifier.padding(end = 8.dp)) { Text(label) }
+                    listOf(Lang.BANGLA to "বাংলা", Lang.ENGLISH to "English").forEach { (code, label) ->
+                        Button(onClick = { pendingLang = code },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (pendingLang == code) accent else Color(0xFF101B30)),
+                            modifier = Modifier.padding(end = 8.dp)) {
+                            Text((if (pendingLang == code) "✓ " else "") + label,
+                                color = if (pendingLang == code) Color.Black else Color.White)
+                        }
                     }
+                }
+                Button(onClick = {
+                    lang = Lang.set(this@MainActivity, pendingLang)
+                    reply(if (Lang.isEnglishCode(lang))
+                        "Sure sir, language saved. I will speak English now."
+                        else "ঠিক আছে sir, ভাষা সেভ হয়েছে। এখন থেকে বাংলায় কথা বলব।")
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (pendingLang == lang) "ভাষা সেভ করা আছে ✓ / Language saved ✓"
+                        else "ভাষা সেভ করো / Save language")
                 }
                 Spacer(Modifier.height(8.dp))
                 }
@@ -428,11 +447,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun startListening() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, getSharedPreferences("ayla", MODE_PRIVATE).getString("lang", "bn-BD"))
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "বলো, শুনছি...")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Lang.recognizerLang(this@MainActivity))
+            putStringArrayListExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES",
+                Lang.additionalLangs(this@MainActivity))
+            putExtra(RecognizerIntent.EXTRA_PROMPT, Lang.pick(this@MainActivity, "বলো sir, শুনছি...", "Speak sir, listening..."))
         }
-        try { status.value = "শুনছি..."; voiceLauncher.launch(intent) }
-        catch (e: Exception) { status.value = "ভয়েস শোনা যাচ্ছে না" }
+        try { status.value = Lang.pick(this, "শুনছি...", "Listening..."); voiceLauncher.launch(intent) }
+        catch (e: Exception) { status.value = Lang.pick(this, "ভয়েস শোনা যাচ্ছে না", "Voice recognition unavailable") }
     }
 
     private fun handle(text: String) {
@@ -441,10 +462,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (local != null) { reply(local); return }
         val key = savedKey()
         if (key.isEmpty()) {
-            reply("তুমি বললে: $text। পুরো AI উত্তরের জন্য ওপরে ⚙️ Gemini-তে তোমার API key বসাও।")
+            reply(Lang.pick(this, "তুমি বললে: $text। পুরো AI উত্তরের জন্য ওপরে ⚙️ Settings-এ তোমার Gemini API key বসাও।", "You said: $text. For full AI replies, add your Gemini API key in ⚙️ Settings above, sir."))
             return
         }
-        status.value = "ভাবছি..."
+        status.value = Lang.pick(this, "ভাবছি...", "Thinking...")
         CoroutineScope(Dispatchers.IO).launch {
             val answer = askGemini(key, text)
             withContext(Dispatchers.Main) { reply(answer) }
@@ -453,7 +474,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun reply(text: String) {
         messages.add(Msg(text, false)); saveHistory()
-        status.value = "কথা বলতে মাইকে চাপ দাও, বা লিখে পাঠাও"
+        status.value = Lang.pick(this, "কথা বলতে মাইকে চাপ দাও, বা লিখে পাঠাও", "Tap the mic to talk, or type a message")
         speak(text)
     }
 
@@ -474,7 +495,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         Personality.detectModeCommand(normalizeCmd(text))?.let { m ->
             Personality.set(this, m)
             modeState.value = m.id
-            return m.greeting
+            return Personality.greeting(m, Lang.current(this))
         }
         Commands.handle(this, normalizeCmd(text))?.let { return it }
         val t = normalizeCmd(text)
@@ -493,45 +514,50 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 for (pkg in pkgs) {
                     val i = packageManager.getLaunchIntentForPackage(pkg)
-                    if (i != null) { startActivity(i); return "Sure sir, open করছি" }
+                    if (i != null) { startActivity(i); return Lang.pick(this, "Sure sir, open করছি", "Sure sir, opening it") }
                 }
-                return "অ্যাপটা পাইনি sir"
+                return Lang.pick(this, "অ্যাপটা পাইনি sir", "I could not find that app, sir")
             }
         }
         fun openApp(pkg: String, name: String): String {
             val i = packageManager.getLaunchIntentForPackage(pkg)
-            return if (i != null) { startActivity(i); "Sure sir, $name open করছি" }
-            else "$name এই ফোনে পাইনি sir"
+            return if (i != null) { startActivity(i); Lang.pick(this@MainActivity, "Sure sir, $name open করছি", "Sure sir, opening $name") }
+            else Lang.pick(this@MainActivity, "$name এই ফোনে পাইনি sir", "$name is not on this phone, sir")
         }
         fun openWhatsApp(): String {
             for (pkg in listOf("com.whatsapp.w4b", "com.whatsapp")) {
                 val i = packageManager.getLaunchIntentForPackage(pkg)
-                if (i != null) { startActivity(i); return "Sure sir, WhatsApp open করছি" }
+                if (i != null) { startActivity(i); return Lang.pick(this@MainActivity, "Sure sir, WhatsApp open করছি", "Sure sir, opening WhatsApp") }
             }
-            return "WhatsApp এই ফোনে পাইনি sir"
+            return Lang.pick(this, "WhatsApp এই ফোনে পাইনি sir", "WhatsApp is not on this phone, sir")
         }
         return when {
             t.contains("হ্যালো") || t.contains("hello") || t.contains("সালাম") ->
-                Personality.current(this).greeting
-            t.contains("তোমার নাম") || t.contains("নাম কী") ->
-                "আমি AYLA 2.0, এখন " + Personality.current(this).label +
-                    " mode-এ আছি sir।"
-            t.contains("কেমন আছ") -> "আমি ভালো আছি। তুমি কেমন আছো?"
-            t.contains("কয়টা") || t.contains("সময়") ->
-                "এখন সময় " + SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date())
-            t.contains("তারিখ") || t.contains("আজ কী বার") ->
-                "আজ " + SimpleDateFormat("EEEE, d MMMM yyyy", Locale("bn", "BD")).format(Date())
-            t.contains("ব্যাটারি") -> {
+                Personality.greeting(Personality.current(this), Lang.current(this))
+            t.contains("তোমার নাম") || t.contains("নাম কী") || t.contains("your name") ->
+                Lang.pick(this,
+                    "আমি AYLA 2.0, এখন " + Personality.current(this).label + " mode-এ আছি sir।",
+                    "I am AYLA 2.0, currently in " + Personality.current(this).label + " mode, sir.")
+            t.contains("কেমন আছ") || t.contains("how are you") ->
+                Lang.pick(this, "আমি ভালো আছি sir। তুমি কেমন আছো?", "I am fine, sir. How are you?")
+            t.contains("কয়টা") || t.contains("সময়") || t.contains("what time") ->
+                Lang.pick(this, "এখন সময় ", "The time is ") +
+                    SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date())
+            t.contains("তারিখ") || t.contains("আজ কী বার") || t.contains("what date") ->
+                Lang.pick(this, "আজ ", "Today is ") + SimpleDateFormat("EEEE, d MMMM yyyy",
+                    if (Lang.isEnglish(this)) Locale.ENGLISH else Locale("bn", "BD")).format(Date())
+            t.contains("ব্যাটারি") || t.contains("battery") -> {
                 val bm = getSystemService(BATTERY_SERVICE) as BatteryManager
-                "ব্যাটারি " + bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + "%"
+                Lang.pick(this, "ব্যাটারি ", "Battery ") +
+                    bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + "%"
             }
             t.contains("টর্চ") || t.contains("ফ্ল্যাশ") -> {
                 try {
                     val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
                     torchOn = !torchOn
                     cm.setTorchMode(cm.cameraIdList[0], torchOn)
-                    if (torchOn) "টর্চ জ্বালালাম" else "টর্চ বন্ধ করলাম"
-                } catch (e: Exception) { "টর্চ চালু করা গেল না" }
+                    if (torchOn) Lang.pick(this, "টর্চ জ্বালালাম", "Torch on, sir") else Lang.pick(this, "টর্চ বন্ধ করলাম", "Torch off, sir")
+                } catch (e: Exception) { Lang.pick(this, "টর্চ চালু করা গেল না", "Could not turn on the torch, sir") }
             }
             t.contains("youtube") || t.contains("ইউটিউব") -> openApp("com.google.android.youtube", "YouTube")
             t.contains("whatsapp") || t.contains("হোয়াটসঅ্যাপ") -> openWhatsApp()
@@ -583,7 +609,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val body = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray()
                     .put(JSONObject().put("text",
-                        Personality.current(this@MainActivity).systemPrompt))))
+                        Personality.systemPrompt(Personality.current(this@MainActivity), Lang.current(this@MainActivity))))))
                 .put("contents", JSONArray().put(JSONObject()
                     .put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -594,17 +620,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 .getJSONObject("content").getJSONArray("parts")
                 .getJSONObject(0).getString("text")
         } catch (e: Exception) {
-            "Gemini থেকে উত্তর পাইনি। ইন্টারনেট আর API key ঠিক আছে কিনা দেখো।"
+            Lang.pick(this@MainActivity, "Gemini থেকে উত্তর পাইনি। ইন্টারনেট আর API key ঠিক আছে কিনা দেখো।", "No reply from Gemini, sir. Please check internet and API key.")
         }
     }
 
     private fun speak(text: String) {
-        Personality.applyVoice(tts, Personality.current(this))
+        Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla")
     }
 
     override fun onInit(statusCode: Int) {
-        if (statusCode == TextToSpeech.SUCCESS) Personality.applyVoice(tts, Personality.current(this))
+        if (statusCode == TextToSpeech.SUCCESS) Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
     }
 
     override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
