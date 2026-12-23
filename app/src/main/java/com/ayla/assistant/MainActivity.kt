@@ -49,57 +49,6 @@ import java.util.*
 
 data class Msg(val text: String, val mine: Boolean)
 
-@Composable
-fun JarvisCore(accent: Color = Color(0xFF00E5FF), soft: Color = Color(0xFF80DEEA)) {
-    val transition = rememberInfiniteTransition(label = "jarvis")
-    val angle by transition.animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart),
-        label = "spin"
-    )
-    val pulse by transition.animateFloat(
-        initialValue = 0.75f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "pulse"
-    )
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(150.dp)) {
-            val c = center
-            val r = size.minDimension / 2f
-            // outer glow ring
-            drawCircle(accent.copy(alpha = 0.18f * pulse), radius = r, center = c)
-            drawCircle(accent.copy(alpha = 0.55f), radius = r * 0.92f, center = c,
-                style = Stroke(width = 3f))
-            // rotating arcs
-            for (i in 0 until 3) {
-                drawArc(
-                    color = accent,
-                    startAngle = angle + i * 120f,
-                    sweepAngle = 70f,
-                    useCenter = false,
-                    topLeft = Offset(c.x - r * 0.78f, c.y - r * 0.78f),
-                    size = Size(r * 1.56f, r * 1.56f),
-                    style = Stroke(width = 8f)
-                )
-            }
-            for (i in 0 until 6) {
-                drawArc(
-                    color = soft.copy(alpha = 0.8f),
-                    startAngle = -angle * 1.5f + i * 60f,
-                    sweepAngle = 28f,
-                    useCenter = false,
-                    topLeft = Offset(c.x - r * 0.58f, c.y - r * 0.58f),
-                    size = Size(r * 1.16f, r * 1.16f),
-                    style = Stroke(width = 5f)
-                )
-            }
-            // pulsing core
-            drawCircle(soft, radius = r * 0.30f * pulse, center = c)
-            drawCircle(Color.White, radius = r * 0.17f * pulse, center = c)
-        }
-    }
-}
-
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private val messages = mutableStateListOf<Msg>()
@@ -202,7 +151,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 TextButton(onClick = { showKey = !showKey }) { Text("⚙️ Settings", color = Color(0xFF80DEEA)) }
                 TextButton(onClick = { messages.clear(); saveHistory(); status.value = "হিস্ট্রি মুছে দিলাম" }) { Text("🗑 History", color = Color(0xFF80DEEA)) }
             }
-            JarvisCore(accent, soft)
+            PersonalityCore(mode)
             Text(mode.label + " MODE • AYLA 2.0", color = accent, fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally))
             Text(if (Lang.isEnglishCode(lang)) "Language: English ✓ saved" else "ভাষা: বাংলা ✓ সেভ করা",
