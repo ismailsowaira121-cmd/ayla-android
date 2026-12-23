@@ -34,69 +34,205 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// AYLA 2.0 animated personality core. The logo never stands still and every
-// mode moves like its voice: AYLA gentle, JARVIS precise, FRIDAY fast,
-// ULTRON menacing, MAYA soft, VENOM irregular/dangerous.
-// Compose infinite transitions pause with the activity lifecycle (the frame
-// clock stops in background), so there is no background battery drain.
+// AYLA 2.0 animated personality core v2 (premium JARVIS style).
+// The approved logo artwork stays upright (gentle sway + float + breathe,
+// never a full spin so details/text never go upside down); the motion lives
+// in layered counter-rotating energy rings, tick marks, orbiting particles
+// with trails, a pulsing glow halo and a periodic expanding shockwave.
+// Animation state is read only inside draw/graphicsLayer lambdas, so frames
+// do not recompose the screen. Compose frame clock pauses in background.
 @Composable
 fun PersonalityCore(mode: AylaMode) {
-    // Actual approved logo artwork (LogoArt), animated: continuous
-    // rotation (speed/direction per mode), breathing scale pulse and a
-    // pulsing glow halo behind. Canvas core remains as decode fallback.
     val bmp = remember(mode.id) { LogoArt.bitmap(mode.id) }
     if (bmp == null) { PersonalityCoreCanvas(mode); return }
     key(mode.id) {
-        val spinMs = when (mode.id) {
-            "friday" -> 6000
-            "jarvis" -> 14000
-            "venom" -> 18000
-            "ultron" -> 24000
-            "maya" -> 26000
-            else -> 20000 // ayla
+        // Per-mode character: ring speed, pulse, sway, shockwave, particles.
+        val ringMs = when (mode.id) {          // one full outer-ring turn
+            "friday" -> 4200
+            "jarvis" -> 8000
+            "venom" -> 7000
+            "ultron" -> 14000
+            "maya" -> 16000
+            else -> 11000 // ayla
         }
-        val dir = if (mode.id == "maya" || mode.id == "venom") -1f else 1f
         val pulseMs = when (mode.id) {
-            "friday" -> 700
-            "ultron" -> 1600
-            "venom" -> 1300
-            "maya" -> 2200
-            "ayla" -> 2000
-            else -> 1400
+            "friday" -> 650
+            "ultron" -> 1700
+            "venom" -> 1100
+            "maya" -> 2300
+            "ayla" -> 2100
+            else -> 1500 // jarvis
         }
-        val transition = rememberInfiniteTransition(label = "logo-" + mode.id)
-        val angle by transition.animateFloat(
-            initialValue = 0f, targetValue = 360f * dir,
-            animationSpec = infiniteRepeatable(tween(spinMs, easing = LinearEasing), RepeatMode.Restart),
-            label = "logo-spin"
+        val swayDeg = when (mode.id) {
+            "venom" -> 8f
+            "friday" -> 6f
+            "maya" -> 7f
+            "ultron" -> 3f
+            "jarvis" -> 4f
+            else -> 6f // ayla
+        }
+        val shockMs = when (mode.id) {
+            "friday" -> 1800
+            "venom" -> 2400
+            "ultron" -> 3400
+            "maya" -> 4200
+            else -> 3200
+        }
+        val tickCount = when (mode.id) {
+            "jarvis" -> 60
+            "friday" -> 36
+            "ultron" -> 24
+            "maya" -> 0
+            "venom" -> 18
+            else -> 40 // ayla
+        }
+        val particleCount = when (mode.id) {
+            "friday" -> 7
+            "venom" -> 6
+            "maya" -> 8
+            "ultron" -> 4
+            else -> 5
+        }
+        val transition = rememberInfiniteTransition(label = "logo2-" + mode.id)
+        val angleState = transition.animateFloat(
+            initialValue = 0f, targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(ringMs, easing = LinearEasing), RepeatMode.Restart),
+            label = "rings"
         )
-        val pulse by transition.animateFloat(
+        val pulseState = transition.animateFloat(
             initialValue = 0f, targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(pulseMs, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "logo-pulse"
+            label = "pulse"
+        )
+        val swayState = transition.animateFloat(
+            initialValue = -1f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "sway"
+        )
+        val shockState = transition.animateFloat(
+            initialValue = 0f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(shockMs, easing = LinearEasing), RepeatMode.Restart),
+            label = "shock"
         )
         val accent = Color(mode.accent)
+        val soft = Color(mode.soft)
+        val sharp = mode.id == "ultron" || mode.id == "venom"
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(170.dp)) {
+            Canvas(Modifier.size(198.dp)) {
+                val angle = angleState.value
+                val pulse = pulseState.value
+                val shock = shockState.value
+                val r = size.minDimension / 2f
+                val c = center
+
+                fun arc(radius: Float, start: Float, sweep: Float, color: Color,
+                        width: Float, cap: StrokeCap = StrokeCap.Round) {
+                    drawArc(
+                        color = color, startAngle = start, sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = Offset(c.x - radius, c.y - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                        style = Stroke(width = width, cap = cap)
+                    )
+                }
+
+                // Pulsing glow halo behind everything.
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            accent.copy(alpha = 0.28f + 0.22f * pulse),
-                            accent.copy(alpha = 0.08f),
+                            accent.copy(alpha = 0.30f + 0.24f * pulse),
+                            accent.copy(alpha = 0.10f + 0.05f * pulse),
                             Color.Transparent
                         ),
-                        center = center, radius = size.minDimension / 2f
+                        center = c, radius = r
                     ),
-                    radius = size.minDimension / 2f
+                    radius = r
                 )
+                // Expanding shockwave ring, fading as it grows.
+                drawCircle(
+                    accent.copy(alpha = (1f - shock) * 0.45f),
+                    radius = r * (0.60f + 0.38f * shock), center = c,
+                    style = Stroke(width = 2.5f + 2f * (1f - shock))
+                )
+                // Outer dashed energy ring (rotates one way).
+                val outerSegs = if (mode.id == "friday") 6 else 9
+                for (i in 0 until outerSegs) {
+                    arc(r * 0.965f, angle + i * (360f / outerSegs),
+                        if (mode.id == "friday") 34f else 22f,
+                        accent.copy(alpha = 0.75f), 4f,
+                        if (sharp) StrokeCap.Butt else StrokeCap.Round)
+                }
+                // Tick-mark ring (counter-rotates slowly; JARVIS densest).
+                if (tickCount > 0) {
+                    for (i in 0 until tickCount) {
+                        val rad = (-angle * 0.45f + i * (360f / tickCount)) * PI / 180.0
+                        val inner = r * 0.875f
+                        val outer = if (i % 5 == 0) r * 0.925f else r * 0.900f
+                        drawLine(
+                            soft.copy(alpha = if (i % 5 == 0) 0.95f else 0.55f),
+                            Offset(c.x + (cos(rad) * inner).toFloat(), c.y + (sin(rad) * inner).toFloat()),
+                            Offset(c.x + (cos(rad) * outer).toFloat(), c.y + (sin(rad) * outer).toFloat()),
+                            strokeWidth = if (i % 5 == 0) 3.5f else 2f, cap = StrokeCap.Round
+                        )
+                    }
+                }
+                // Thick segmented arc ring (counter-rotates against outer).
+                val midSegs = when (mode.id) {
+                    "ultron" -> 5; "venom" -> 4; "maya" -> 3; "friday" -> 4; else -> 3
+                }
+                for (i in 0 until midSegs) {
+                    val wobble = if (mode.id == "venom")
+                        (sin((angle * 2f + i * 90f) * PI / 180.0) * r * 0.02f).toFloat() else 0f
+                    arc(r * 0.815f + wobble, -angle * 1.15f + i * (360f / midSegs),
+                        when (mode.id) { "maya" -> 84f; "friday" -> 52f; else -> 66f },
+                        accent.copy(alpha = 0.90f),
+                        if (mode.id == "ultron") 11f else 8f,
+                        if (sharp) StrokeCap.Butt else StrokeCap.Round)
+                }
+                // Inner fine ring hugging the artwork (rotates with outer, faster).
+                for (i in 0 until 4) {
+                    arc(r * 0.745f, angle * 1.7f + i * 90f, 46f,
+                        soft.copy(alpha = 0.80f), 3.5f)
+                }
+                // Orbiting particles with fading trails.
+                for (i in 0 until particleCount) {
+                    val baseDeg = angle * 1.35f + i * (360f / particleCount)
+                    val orbitR = r * 0.925f
+                    for (t in 0 until 6) {
+                        val rad = (baseDeg - t * 4.5f) * PI / 180.0
+                        val fade = 1f - t / 6f
+                        drawCircle(
+                            (if (t == 0) Color.White else soft).copy(alpha = 0.9f * fade),
+                            radius = r * 0.026f * fade + 1f,
+                            center = Offset(
+                                c.x + (cos(rad) * orbitR).toFloat(),
+                                c.y + (sin(rad) * orbitR).toFloat())
+                        )
+                    }
+                }
+                // MAYA: soft petal glow dots instead of ticks.
+                if (mode.id == "maya") {
+                    for (i in 0 until 6) {
+                        val rad = (-angle * 0.6f + i * 60f) * PI / 180.0
+                        drawCircle(
+                            soft.copy(alpha = 0.35f + 0.30f * pulse),
+                            radius = r * 0.075f,
+                            center = Offset(
+                                c.x + (cos(rad) * r * 0.89f).toFloat(),
+                                c.y + (sin(rad) * r * 0.89f).toFloat())
+                        )
+                    }
+                }
             }
             Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = mode.label + " logo",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.size(150.dp).graphicsLayer {
-                    rotationZ = angle
-                    val sc = 0.97f + 0.05f * pulse
+                modifier = Modifier.size(158.dp).graphicsLayer {
+                    // Artwork stays upright: gentle sway, float, breathe.
+                    rotationZ = swayDeg * swayState.value
+                    translationY = -5f * pulseState.value + 2.5f
+                    val sc = 1.0f + 0.045f * pulseState.value
                     scaleX = sc; scaleY = sc
                 }
             )
