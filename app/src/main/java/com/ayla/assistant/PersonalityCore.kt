@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -74,10 +75,53 @@ fun PersonalityCore(mode: AylaMode) {
                     (sin(angle * PI / 180.0) * r * 0.05f).toFloat() else 0f
                 val c = Offset(center.x + sway, center.y)
 
-                // Shared outer glow + thin ring, breathing with the pulse.
-                drawCircle(accent.copy(alpha = 0.16f * pulse), radius = r * (0.94f + 0.05f * pulse), center = c)
-                drawCircle(accent.copy(alpha = 0.45f), radius = r * 0.92f, center = c,
+                // Layered premium glow: soft radial halo, depth disc, thin ring.
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accent.copy(alpha = 0.38f * pulse),
+                            accent.copy(alpha = 0.14f * pulse),
+                            Color.Transparent
+                        ),
+                        center = c, radius = r * 1.02f
+                    ),
+                    radius = r * 1.02f, center = c
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            soft.copy(alpha = 0.20f),
+                            Color(0xFF050B18).copy(alpha = 0.55f),
+                            Color(0xFF050B18).copy(alpha = 0.88f)
+                        ),
+                        center = Offset(c.x - r * 0.25f, c.y - r * 0.30f),
+                        radius = r * 0.98f
+                    ),
+                    radius = r * 0.92f, center = c
+                )
+                drawCircle(accent.copy(alpha = 0.55f), radius = r * 0.92f, center = c,
                     style = Stroke(width = 3f))
+                // Counter-rotating dashed-feel sparkle ring on every mode.
+                for (i in 0 until 12) {
+                    val rad = (-angle * 0.9f + i * 30f) * PI / 180.0
+                    val rr = r * 0.92f
+                    drawCircle(
+                        if (i % 3 == 0) Color.White.copy(alpha = 0.9f) else soft.copy(alpha = 0.75f),
+                        radius = if (i % 3 == 0) r * 0.030f else r * 0.020f,
+                        center = Offset(
+                            c.x + (cos(rad) * rr).toFloat(),
+                            c.y + (sin(rad) * rr).toFloat())
+                    )
+                }
+                // Glossy top-left highlight sweeping slowly with rotation.
+                drawArc(
+                    color = Color.White.copy(alpha = 0.20f),
+                    startAngle = angle * 0.35f + 200f, sweepAngle = 55f,
+                    useCenter = false,
+                    topLeft = Offset(c.x - r * 0.86f, c.y - r * 0.86f),
+                    size = Size(r * 1.72f, r * 1.72f),
+                    style = Stroke(width = 10f, cap = StrokeCap.Round)
+                )
 
                 fun arc(radius: Float, start: Float, sweep: Float, color: Color,
                         width: Float, cap: StrokeCap = StrokeCap.Round) {
