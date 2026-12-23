@@ -35,6 +35,8 @@ import java.util.Locale
 class WakeWordService : Service(), TextToSpeech.OnInitListener {
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeak: String? = null
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
     private var listening = false
@@ -101,7 +103,11 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
+        if (status == TextToSpeech.SUCCESS) {
+            ttsReady = true
+            Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
+            pendingSpeak?.let { pendingSpeak = null; speak(it) }
+        }
     }
 
     private fun acquireWakeLock() {
@@ -598,7 +604,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
-        val key = prefs.getString("gemini_key", "") ?: ""
+        val key = Gemini.cleanKey(prefs.getString("gemini_key", "") ?: "")
         if (key.isEmpty()) {
             speak(Lang.pick(this, "sir, এই কমান্ডটা বুঝিনি। AYLA অ্যাপে Gemini key বসালে উত্তর দিতে পারব।", "Sir, I did not understand that command. Add a Gemini key in the AYLA app and I can answer."))
             return
@@ -624,37 +630,12 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         return false
     }
 
-    private fun askGemini(key: String, prompt: String): String {
-        return try {
-            val url = URL(
-                "https://generativelanguage.googleapis.com/v1beta/models/" +
-                    "gemini-2.0-flash:generateContent?key=$key"
-            )
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.doOutput = true
-            conn.connectTimeout = 30000
-            conn.readTimeout = 60000
-            val body = JSONObject()
-                .put("systemInstruction", JSONObject().put("parts", JSONArray()
-                    .put(JSONObject().put("text",
-                        Personality.systemPrompt(Personality.current(this@WakeWordService), Lang.current(this@WakeWordService))))))
-                .put("contents", JSONArray().put(JSONObject()
-                    .put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            val response = stream.bufferedReader().readText()
-            JSONObject(response)
-                .getJSONArray("candidates").getJSONObject(0)
-                .getJSONObject("content").getJSONArray("parts")
-                .getJSONObject(0).getString("text")
-        } catch (e: Exception) {
-            Lang.pick(this@WakeWordService, "sir, Gemini থেকে উত্তর পাইনি। ইন্টারনেট আর API key ঠিক আছে কিনা দেখো।", "No reply from Gemini, sir. Please check internet and API key.")
-        }
-    }
+    private fun askGemini(key: String, prompt: String): String =
+        Gemini.ask(this, key, prompt)
 
     private fun speak(text: String) {
+        if (!ttsReady) { pendingSpeak = text; return }
+        try { tts?.stop() } catch (e: Exception) { }
         Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla-wake")
     }

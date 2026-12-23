@@ -46,7 +46,7 @@ object Personality {
             greetingEn = "At your service, sir. JARVIS mode is on.",
             listenLine = "Yes sir, listening",
             listenLineEn = "Yes sir, listening",
-            pitch = 0.85f, rate = 0.98f, female = false, voiceIndex = 3,
+            pitch = 0.80f, rate = 0.97f, female = false, voiceIndex = 0,
             systemPrompt = "তুমি JARVIS mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "ভদ্র, শান্ত, British butler-এর মতো formal ভঙ্গিতে বাংলায় ছোট উত্তর দাও, " +
                 "মাঝে মাঝে 'sir' আর ছোট English phrase ব্যবহার করো। Mohammad নামে ডাকবে না।",
@@ -60,7 +60,7 @@ object Personality {
             greetingEn = "Hello sir, FRIDAY here. Tell me what to do!",
             listenLine = "বলো sir, FRIDAY শুনছে",
             listenLineEn = "Go ahead sir, FRIDAY is listening",
-            pitch = 1.20f, rate = 1.08f, female = true, voiceIndex = 2,
+            pitch = 1.25f, rate = 1.12f, female = true, voiceIndex = 2,
             systemPrompt = "তুমি FRIDAY mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "চটপটে, প্রাণবন্ত আর কাজের ভঙ্গিতে বাংলায় ছোট উত্তর দাও। " +
                 "তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না।",
@@ -74,7 +74,7 @@ object Personality {
             greetingEn = "ULTRON mode on, sir. I see everything — no one can touch you.",
             listenLine = "বলো sir. ULTRON শুনছে",
             listenLineEn = "Speak, sir. ULTRON is listening",
-            pitch = 0.60f, rate = 0.88f, female = false, voiceIndex = 4,
+            pitch = 0.55f, rate = 0.85f, female = false, voiceIndex = 1,
             systemPrompt = "তুমি ULTRON mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "গম্ভীর, ঠান্ডা আর নাটকীয় ভঙ্গিতে বাংলায় ছোট উত্তর দাও, কিন্তু সবসময় sir-এর পক্ষে থাকবে। " +
                 "তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না।",
@@ -88,7 +88,7 @@ object Personality {
             greetingEn = "Hello sir, I am MAYA. How are you today?",
             listenLine = "বলো sir, MAYA শুনছি",
             listenLineEn = "Yes sir, MAYA is listening",
-            pitch = 1.35f, rate = 0.92f, female = true, voiceIndex = 1,
+            pitch = 1.40f, rate = 0.90f, female = true, voiceIndex = 1,
             systemPrompt = "তুমি MAYA mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "নরম, যত্নশীল আর মিষ্টি ভঙ্গিতে বাংলায় ছোট উত্তর দাও। " +
                 "তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না।",
@@ -102,7 +102,7 @@ object Personality {
             greetingEn = "We are VENOM, sir. Tell us, what shall we hunt?",
             listenLine = "বলো sir, VENOM শুনছে",
             listenLineEn = "Speak sir, VENOM is listening",
-            pitch = 0.48f, rate = 0.90f, female = false, voiceIndex = 5,
+            pitch = 0.42f, rate = 0.88f, female = false, voiceIndex = 2,
             systemPrompt = "তুমি VENOM mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "গভীর, রহস্যময় আর একটু দুষ্টু ভঙ্গিতে বাংলায় ছোট উত্তর দাও, মাঝে মাঝে 'we' বলো। " +
                 "তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না।",
@@ -135,13 +135,26 @@ object Personality {
                 if (bn.isNotEmpty()) {
                     fun tag(v: android.speech.tts.Voice): String =
                         (v.name + " " + v.features.joinToString(" ")).lowercase()
-                    val gendered = bn.filter { v ->
+                    fun isFemale(v: android.speech.tts.Voice): Boolean {
                         val t = tag(v)
-                        if (mode.female) t.contains("female") || t.contains("woman")
-                        else (t.contains("male") && !t.contains("female")) || t.contains(" man")
+                        return t.contains("female") || t.contains("feminine") ||
+                            t.contains("woman") || t.contains("-f-") || t.endsWith("-f")
                     }
+                    fun isMale(v: android.speech.tts.Voice): Boolean {
+                        val t = tag(v)
+                        return !isFemale(v) && (t.contains("male") ||
+                            t.contains("masculine") || t.contains(" man") ||
+                            t.contains("-m-") || t.endsWith("-m"))
+                    }
+                    val gendered = bn.filter { if (mode.female) isFemale(it) else isMale(it) }
+                    // voiceIndex is per-gender (AYLA/MAYA/FRIDAY 0/1/2,
+                    // JARVIS/ULTRON/VENOM 0/1/2) so each mode lands on a
+                    // different installed voice when several exist.
                     val pool = (if (gendered.isNotEmpty()) gendered else bn)
-                        .sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.name }))
+                        .sortedWith(compareBy(
+                            { it.isNetworkConnectionRequired },
+                            { -it.quality },
+                            { it.name }))
                     val pick = pool[mode.voiceIndex % pool.size]
                     tts.voice = pick
                 }

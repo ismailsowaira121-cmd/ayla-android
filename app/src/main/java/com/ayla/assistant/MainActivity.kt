@@ -35,6 +35,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +53,8 @@ data class Msg(val text: String, val mine: Boolean)
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeak: String? = null
     private val messages = mutableStateListOf<Msg>()
     private val status = mutableStateOf("কথা বলতে মাইকে চাপ দাও, বা লিখে পাঠাও")
     private var torchOn = false
@@ -251,16 +255,29 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     Text("শেষ সমস্যা: $lastError", color = Color(0xFFFF8A80), fontSize = 12.sp)
                 TextButton(onClick = { showMore = !showMore }) { Text(if (showMore) "আরও setting বন্ধ করো" else "আরও setting (key, PIN, ভাষা) ▾", color = Color(0xFF80DEEA)) }
                 if (showMore) {
+                var showKeyText by remember { mutableStateOf(false) }
                 OutlinedTextField(
                     value = keyInput, onValueChange = { keyInput = it },
                     label = { Text("Gemini API key (ফোনেই থাকবে)") },
+                    singleLine = true,
+                    visualTransformation = if (showKeyText) VisualTransformation.None
+                        else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { showKeyText = !showKeyText }) {
+                            Text(if (showKeyText) "লুকাও" else "দেখাও",
+                                color = Color(0xFF80DEEA), fontSize = 12.sp)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White, unfocusedTextColor = Color.White)
                 )
+                Text("Key কারো সঙ্গে share কোরো না sir, screenshot-এও দেখিও না।",
+                    color = Color(0xFFFF8A80), fontSize = 12.sp)
                 Button(onClick = {
+                    keyInput = Gemini.cleanKey(keyInput)
                     getSharedPreferences("ayla", MODE_PRIVATE).edit()
-                        .putString("gemini_key", keyInput.trim()).apply()
+                        .putString("gemini_key", keyInput).apply()
                     status.value = "Gemini key সেভ হয়েছে"
                     showKey = false
                 }, modifier = Modifier.fillMaxWidth()) { Text("Key সেভ করো") }
@@ -384,8 +401,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         getSharedPreferences("ayla", MODE_PRIVATE).edit().putString("history", raw).apply()
     }
-    private fun savedKey(): String =
-        getSharedPreferences("ayla", MODE_PRIVATE).getString("gemini_key", "") ?: ""
+    private fun savedKey(): String = Gemini.cleanKey(
+        getSharedPreferences("ayla", MODE_PRIVATE).getString("gemini_key", "") ?: "")
 
     private fun onMic() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
@@ -547,39 +564,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun askGemini(key: String, prompt: String): String {
-        return try {
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$key")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.doOutput = true
-            conn.connectTimeout = 30000; conn.readTimeout = 60000
-            val body = JSONObject()
-                .put("systemInstruction", JSONObject().put("parts", JSONArray()
-                    .put(JSONObject().put("text",
-                        Personality.systemPrompt(Personality.current(this@MainActivity), Lang.current(this@MainActivity))))))
-                .put("contents", JSONArray().put(JSONObject()
-                    .put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            val response = stream.bufferedReader().readText()
-            val json = JSONObject(response)
-            json.getJSONArray("candidates").getJSONObject(0)
-                .getJSONObject("content").getJSONArray("parts")
-                .getJSONObject(0).getString("text")
-        } catch (e: Exception) {
-            Lang.pick(this@MainActivity, "Gemini থেকে উত্তর পাইনি। ইন্টারনেট আর API key ঠিক আছে কিনা দেখো।", "No reply from Gemini, sir. Please check internet and API key.")
-        }
-    }
+    private fun askGemini(key: String, prompt: String): String =
+        Gemini.ask(this, key, prompt)
 
+    // Speaks immediately with the current mode voice. If TTS is still
+    // initializing (e.g. mode tapped right after opening), the latest
+    // line is queued and spoken as soon as the engine is ready, so a
+    // mode switch always talks back right away.
     private fun speak(text: String) {
+        if (!ttsReady) { pendingSpeak = text; return }
+        try { tts?.stop() } catch (e: Exception) { }
         Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla")
     }
 
     override fun onInit(statusCode: Int) {
-        if (statusCode == TextToSpeech.SUCCESS) Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
+        if (statusCode == TextToSpeech.SUCCESS) {
+            ttsReady = true
+            Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
+            pendingSpeak?.let { pendingSpeak = null; speak(it) }
+        }
     }
 
     override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
