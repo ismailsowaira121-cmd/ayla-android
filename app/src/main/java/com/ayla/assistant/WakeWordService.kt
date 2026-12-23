@@ -100,7 +100,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) tts?.language = Locale("bn", "BD")
+        if (status == TextToSpeech.SUCCESS) Personality.applyVoice(tts, Personality.current(this))
     }
 
     private fun acquireWakeLock() {
@@ -650,10 +650,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun speak(text: String) {
-        val mode = Personality.current(this)
-        tts?.language = Locale("bn", "BD")
-        tts?.setPitch(mode.pitch)
-        tts?.setSpeechRate(mode.rate)
+        Personality.applyVoice(tts, Personality.current(this))
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla-wake")
     }
 }

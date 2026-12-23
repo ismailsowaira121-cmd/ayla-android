@@ -599,15 +599,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun speak(text: String) {
-        val mode = Personality.current(this)
-        tts?.language = Locale("bn", "BD")
-        tts?.setPitch(mode.pitch)
-        tts?.setSpeechRate(mode.rate)
+        Personality.applyVoice(tts, Personality.current(this))
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla")
     }
 
     override fun onInit(statusCode: Int) {
-        if (statusCode == TextToSpeech.SUCCESS) tts?.language = Locale("bn", "BD")
+        if (statusCode == TextToSpeech.SUCCESS) Personality.applyVoice(tts, Personality.current(this))
     }
 
     override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
