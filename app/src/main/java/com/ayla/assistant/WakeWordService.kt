@@ -24,6 +24,9 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.app.AlarmManager
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -51,6 +54,12 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     private var lastStartAt = 0L
     private var suppressErrorUntil = 0L
     private var langOverride: String? = null
+    @Volatile private var speaking = false
+
+    companion object {
+        @Volatile var isRunning = false
+        const val ACTION_STOP = "com.ayla.assistant.WAKE_STOP"
+    }
 
     // Only ONE restart may be pending at a time. The old code scheduled a
     // restart from onError AND from onPartialResults/onResults, so cancelling
@@ -76,6 +85,10 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         startAsForeground()
         acquireWakeLock()
         running = true
+        isRunning = true
+        getSharedPreferences("ayla", MODE_PRIVATE).edit()
+            .putBoolean("wake_running", true)
+            .putLong("wake_started_at", System.currentTimeMillis()).apply()
         val available = SpeechRecognizer.isRecognitionAvailable(this) ||
             (Build.VERSION.SDK_INT >= 31 &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
@@ -88,12 +101,39 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            getSharedPreferences("ayla", MODE_PRIVATE).edit()
+                .putBoolean("wake_on", false).apply()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (running && !listening && !verifying) scheduleRestart(500)
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // HyperOS swiping AYLA away must not kill Hey AYLA for good:
+        // ask the system to restart the service shortly after.
+        val wakeOn = getSharedPreferences("ayla", MODE_PRIVATE)
+            .getBoolean("wake_on", false)
+        if (wakeOn) {
+            try {
+                val restart = PendingIntent.getService(
+                    this, 71, Intent(this, WakeWordService::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                val alarm = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                alarm.set(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + 3000, restart)
+            } catch (e: Exception) { }
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         running = false
+        isRunning = false
+        getSharedPreferences("ayla", MODE_PRIVATE).edit()
+            .putBoolean("wake_running", false).apply()
         handler.removeCallbacksAndMessages(null)
         destroyRecognizer()
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (e: Exception) { }
@@ -108,6 +148,19 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             val lang = Lang.current(this)
             Personality.modes.forEach { Personality.applyVoice(tts, it, lang) }
             Personality.applyVoice(tts, Personality.current(this), lang)
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) { speaking = true }
+                override fun onDone(id: String?) {
+                    speaking = false
+                    // Listen again right after AYLA finishes speaking, so the
+                    // command window is not eaten by her own voice.
+                    if (running && !verifying) scheduleRestart(350)
+                }
+                @Deprecated("deprecated") override fun onError(id: String?) {
+                    speaking = false
+                    if (running && !verifying) scheduleRestart(600)
+                }
+            })
             pendingSpeak?.let { pendingSpeak = null; speak(it) }
         }
     }
@@ -207,12 +260,20 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val stopIntent = PendingIntent.getService(
+            this, 72,
+            Intent(this, WakeWordService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification: Notification = Notification.Builder(this, channelId)
             .setContentTitle(Lang.pick(this, "AYLA শুনছে", "AYLA is listening"))
             .setContentText(Lang.pick(this, "বলো: Hey AYLA", "Say: Hey AYLA"))
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentIntent(openIntent)
             .setOngoing(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(Notification.Action.Builder(
+                null, Lang.pick(this, "বন্ধ করো", "Stop"), stopIntent).build())
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(7, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -321,6 +382,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             if (texts.isNotEmpty()) {
                 getSharedPreferences("ayla", MODE_PRIVATE).edit()
                     .putString("wake_last_heard", texts[0])
+                    .putLong("wake_last_heard_at", System.currentTimeMillis())
                     .putString("wake_last_error", "").apply()
             }
             var handled = false
@@ -333,6 +395,11 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             val texts = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 .orEmpty()
+            if (texts.isNotEmpty() && texts[0].isNotBlank()) {
+                getSharedPreferences("ayla", MODE_PRIVATE).edit()
+                    .putString("wake_last_heard", texts[0])
+                    .putLong("wake_last_heard_at", System.currentTimeMillis()).apply()
+            }
             for (text in texts) {
                 val t = normalize(text)
                 if (findWake(t) != null) {
@@ -366,6 +433,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
     private fun startListening() {
         if (!running || listening || verifying) return
+        if (speaking) { scheduleRestart(700); return }
         if (!hasMicPermission()) {
             getSharedPreferences("ayla", MODE_PRIVATE).edit()
                 .putBoolean("wake_on", false).apply()
@@ -471,7 +539,15 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         }
 
         lastHandledAt = now
-        if (VoiceProfile.isEnrolled(this) && now > verifiedUntil && !verifying) {
+        getSharedPreferences("ayla", MODE_PRIVATE).edit()
+            .putLong("wake_last_wake_at", now).apply()
+        // Owner-voice gate is opt-in (Settings toggle, default OFF) and never
+        // blocks the wake reply itself: "Hey AYLA" always answers at once.
+        // It only guards an actual command, with spoken feedback.
+        val gateOn = getSharedPreferences("ayla", MODE_PRIVATE)
+            .getBoolean("owner_gate_on", false)
+        if (gateOn && command.isNotEmpty() && command != "শোনো" &&
+            VoiceProfile.isEnrolled(this) && now > verifiedUntil && !verifying) {
             verifying = true
             cancelRecognizer()
             speak(Lang.pick(this, "sir, voice যাচাই করছি। বলো: Hey AYLA", "Sir, verifying your voice. Say: Hey AYLA"))
@@ -498,7 +574,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             return true
         }
         if (command.isEmpty() || command == "শোনো" || command == "শুনছো" || command == "listen") {
-            awaitingUntil = now + 12000
+            awaitingUntil = now + 15000
             speak(Personality.listenLine(Personality.current(this), Lang.current(this)))
             return true
         }
@@ -508,7 +584,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun execute(command: String) {
-        Commands.handle(this, command)?.let { speak(it); return }
+        Commands.handle(AylaAccessibilityService.instance ?: this, command)?.let { speak(it); return }
         val prefs = getSharedPreferences("ayla", MODE_PRIVATE)
         val custom = prefs.getString("custom_cmds", "") ?: ""
         for (line in custom.split("\n")) {
@@ -543,31 +619,26 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 else Lang.pick(this, "Gmail এই ফোনে পাইনি sir", "Gmail is not on this phone, sir")
             command.contains("ক্যামেরা") || command.contains("camera") -> {
                 try {
-                    startActivity(Intent("android.media.action.IMAGE_CAPTURE")
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    launch(Intent("android.media.action.IMAGE_CAPTURE"))
                     Lang.pick(this, "Sure sir, ক্যামেরা open করছি", "Sure sir, opening Camera")
                 } catch (e: Exception) { Lang.pick(this, "ক্যামেরা খোলা গেল না sir", "Could not open Camera, sir") }
             }
             command.contains("সেটিংস") || command.contains("settings") -> {
-                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                launch(Intent(android.provider.Settings.ACTION_SETTINGS))
                 Lang.pick(this, "Sure sir, সেটিংস open করছি", "Sure sir, opening Settings")
             }
             command.contains("wifi") || command.contains("ওয়াইফাই") -> {
-                startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                launch(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))
                 Lang.pick(this, "Sure sir, Wi-Fi settings open করছি", "Sure sir, opening Wi-Fi settings")
             }
             command.contains("bluetooth") || command.contains("ব্লুটুথ") -> {
-                startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                launch(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
                 Lang.pick(this, "Sure sir, Bluetooth settings open করছি", "Sure sir, opening Bluetooth settings")
             }
             command.contains("ম্যাপ") || command.contains("maps") -> {
                 try {
-                    startActivity(Intent(Intent.ACTION_VIEW,
-                        Uri.parse("geo:0,0?q=" + Uri.encode(command)))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    launch(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("geo:0,0?q=" + Uri.encode(command))))
                     Lang.pick(this, Lang.pick(this, "Sure sir, Maps open করছি", "Sure sir, opening Maps"), "Sure sir, opening Maps")
                 } catch (e: Exception) { Lang.pick(this, "Maps খোলা গেল না sir", "Could not open Maps, sir") }
             }
@@ -618,16 +689,42 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         }.start()
     }
 
+    // Android 14+ blocks activity launches from a background service.
+    // The accessibility service context is exempt; if it is off, fall back
+    // to a full-screen-intent notification the user can tap.
+    private fun launch(intent: Intent): Boolean {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val ctx: Context = AylaAccessibilityService.instance ?: this
+        return try {
+            ctx.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            try {
+                val channelId = "ayla_launch"
+                val manager = getSystemService(NotificationManager::class.java)
+                manager.createNotificationChannel(NotificationChannel(
+                    channelId, "AYLA open app", NotificationManager.IMPORTANCE_HIGH))
+                val pending = PendingIntent.getActivity(
+                    this, (System.currentTimeMillis() % 100000).toInt(), intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                val n = Notification.Builder(this, channelId)
+                    .setContentTitle(Lang.pick(this, "AYLA app খুলছে", "AYLA is opening the app"))
+                    .setContentText(Lang.pick(this, "খুলতে tap করো sir", "Tap to open, sir"))
+                    .setSmallIcon(R.drawable.ic_launcher)
+                    .setContentIntent(pending)
+                    .setFullScreenIntent(pending, true)
+                    .setAutoCancel(true)
+                    .build()
+                manager.notify(88, n)
+                true
+            } catch (e2: Exception) { false }
+        }
+    }
+
     private fun openFirst(pkgs: List<String>): Boolean {
         for (pkg in pkgs) {
             val intent = packageManager.getLaunchIntentForPackage(pkg) ?: continue
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            return try {
-                startActivity(intent)
-                true
-            } catch (e: Exception) {
-                false
-            }
+            return launch(intent)
         }
         return false
     }
@@ -637,6 +734,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
     private fun speak(text: String) {
         if (!ttsReady) { pendingSpeak = text; return }
+        speaking = true
+        cancelRecognizer()
         try { tts?.stop() } catch (e: Exception) { }
         Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla-wake")

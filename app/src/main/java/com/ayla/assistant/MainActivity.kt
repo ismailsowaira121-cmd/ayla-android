@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings as AndroidSettings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
@@ -112,6 +114,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             messages.add(Msg(Personality.greeting(Personality.current(this), Lang.current(this)), false))
         setContent { AylaScreen() }
         if (intent?.getBooleanExtra("voice", false) == true) onMic()
+        if (intent?.getBooleanExtra("start_wake", false) == true &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED) startWakeWord()
     }
 
     @Composable
@@ -187,8 +192,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                   .verticalScroll(rememberScrollState())) {
                 Text("শুধু এই ৩টা ধাপ করো sir, বাকি সব নিচে।", color = Color(0xFF80DEEA), fontWeight = FontWeight.Bold)
                 val pkgInfo = try { packageManager.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
-                Text("AYLA Build " + (pkgInfo?.versionCode ?: 4) +
-                    " · version " + (pkgInfo?.versionName ?: "2.0.2"),
+                Text("AYLA Build " + (pkgInfo?.versionCode ?: 5) +
+                    " · version " + (pkgInfo?.versionName ?: "2.0.3"),
                     color = Color(0xFF80DEEA), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Button(onClick = {
                     try { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) { }
@@ -223,8 +228,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }) { Text("Owner voice বন্ধ করো", color = Color(0xFFFF8A80)) }
                 Text("ধাপ ২ — Hey AYLA চালু করো (অ্যাপ বন্ধ থাকলেও শুনবে)", color = Color.White,
                     fontWeight = FontWeight.Bold)
-                var wakeOn = getSharedPreferences("ayla", MODE_PRIVATE)
-                    .getBoolean("wake_on", false)
+                var wakeOn by remember { mutableStateOf(
+                    getSharedPreferences("ayla", MODE_PRIVATE)
+                        .getBoolean("wake_on", false)) }
                 Button(onClick = {
                     if (wakeOn) {
                         stopWakeWord(); wakeOn = false
@@ -257,6 +263,85 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     Text("শেষ শোনা: $lastHeard", color = Color(0xFF80DEEA), fontSize = 12.sp)
                 if (lastError.isNotEmpty())
                     Text("শেষ সমস্যা: $lastError", color = Color(0xFFFF8A80), fontSize = 12.sp)
+                // Hey AYLA status card: screenshot this if wake word fails.
+                val micOk = ContextCompat.checkSelfPermission(this@MainActivity,
+                    Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                val notifOk = Build.VERSION.SDK_INT < 33 ||
+                    ContextCompat.checkSelfPermission(this@MainActivity,
+                        Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                val batteryOk = pm.isIgnoringBatteryOptimizations(packageName)
+                val accessOk = AylaAccessibilityService.instance != null
+                val heardAt = wakePrefs.getLong("wake_last_heard_at", 0L)
+                val heardTime = if (heardAt > 0)
+                    SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(heardAt)) else "—"
+                Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF101B30),
+                    modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Hey AYLA status", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Service চলছে: " + if (WakeWordService.isRunning) "হ্যাঁ ✅" else "না ❌",
+                            color = Color(0xFF80DEEA), fontSize = 13.sp)
+                        Text("Mic permission: " + if (micOk) "Allow ✅" else "নেই ❌" +
+                            "  ·  Notification: " + if (notifOk) "Allow ✅" else "নেই ❌",
+                            color = Color(0xFF80DEEA), fontSize = 13.sp)
+                        Text("Battery No restrictions: " + if (batteryOk) "হ্যাঁ ✅" else "না ❌" +
+                            "  ·  Accessibility: " + if (accessOk) "চালু ✅" else "বন্ধ ❌",
+                            color = Color(0xFF80DEEA), fontSize = 13.sp)
+                        Text("শেষ শোনা ($heardTime): " +
+                            if (lastHeard.isEmpty()) "কিছু শোনেনি" else lastHeard,
+                            color = Color(0xFF80DEEA), fontSize = 13.sp)
+                        if (lastError.isNotEmpty())
+                            Text("শেষ সমস্যা: $lastError", color = Color(0xFFFF8A80), fontSize = 13.sp)
+                        Text("কাজ না করলে এই status-এর screenshot পাঠাও sir।",
+                            color = Color.Gray, fontSize = 12.sp)
+                    }
+                }
+                Button(onClick = {
+                    if (!wakeOn && micOk) { startWakeWord(); wakeOn = true }
+                    reply(Lang.pick(this@MainActivity,
+                        "sir, এখন home screen-এ যাও, তারপর বলো: Hey AYLA",
+                        "Sir, go to the home screen now, then say: Hey AYLA"))
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("🎙️ Hey AYLA test করো")
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = {
+                        try {
+                            startActivity(Intent(
+                                AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:" + packageName)))
+                        } catch (e: Exception) {
+                            try { startActivity(Intent(
+                                AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                            catch (e2: Exception) { }
+                        }
+                    }, modifier = Modifier.weight(1f)) { Text("Battery: No restrictions", fontSize = 12.sp) }
+                    Button(onClick = {
+                        // HyperOS autostart screen; fall back to app settings.
+                        val auto = Intent().setClassName(
+                            "com.miui.securitycenter",
+                            "com.miui.permcenter.autostart.AutoStartManagementActivity")
+                        try { startActivity(auto) } catch (e: Exception) {
+                            try { startActivity(Intent(
+                                AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + packageName))) }
+                            catch (e2: Exception) { }
+                        }
+                    }, modifier = Modifier.weight(1f)) { Text("Autostart চালু করো", fontSize = 12.sp) }
+                }
+                var gateOn by remember { mutableStateOf(
+                    wakePrefs.getBoolean("owner_gate_on", false)) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("শুধু আমার voice-এ command (বন্ধ থাকলে সবার voice-এ চলবে)",
+                        color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = gateOn, onCheckedChange = {
+                        gateOn = it
+                        wakePrefs.edit().putBoolean("owner_gate_on", it).apply()
+                        status.value = if (it)
+                            "শুধু তোমার voice-এ command নেবে sir"
+                        else "সবার voice-এ command নেবে sir"
+                    })
+                }
                 TextButton(onClick = { showMore = !showMore }) { Text(if (showMore) "আরও setting বন্ধ করো" else "আরও setting (key, PIN, ভাষা) ▾", color = Color(0xFF80DEEA)) }
                 if (showMore) {
                 var showKeyText by remember { mutableStateOf(false) }
