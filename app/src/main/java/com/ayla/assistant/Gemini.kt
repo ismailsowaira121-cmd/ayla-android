@@ -26,6 +26,33 @@ object Gemini {
 
     fun cleanKey(raw: String): String = raw.filter { !it.isWhitespace() }
 
+    // Settings "Test key" button: verifies the saved key against the
+    // model list and reports the model that will be used. The key is
+    // never shown, logged, or included in the result.
+    fun testKey(ctx: Context, rawKey: String): String {
+        val key = cleanKey(rawKey)
+        if (key.isEmpty()) return Lang.pick(ctx,
+            "sir, আগে key বসিয়ে সেভ করো।", "Sir, save a key first.")
+        return try {
+            val models = discoverModels(key)
+            val model = models.firstOrNull() ?: staticFallback.first()
+            cacheModel(ctx, model)
+            Lang.pick(ctx,
+                "✅ Gemini key কাজ করছে sir (model: $model)",
+                "✅ Gemini key is working, sir (model: $model)")
+        } catch (e: HttpError) {
+            errorLine(ctx, e.code, "-", sanitize(e.message ?: "", key))
+        } catch (e: IOException) {
+            Lang.pick(ctx,
+                "sir, ইন্টারনেটে Gemini-তে পৌঁছাতে পারিনি। নেট চালু আছে কিনা দেখো।",
+                "Sir, I could not reach Gemini. Please check your internet connection.")
+        } catch (e: Exception) {
+            Lang.pick(ctx,
+                "sir, key test করা গেল না। আবার চেষ্টা করো।",
+                "Sir, could not test the key. Please try again.")
+        }
+    }
+
     fun ask(ctx: Context, rawKey: String, prompt: String): String {
         val key = cleanKey(rawKey)
         if (key.isEmpty()) return Lang.pick(ctx,

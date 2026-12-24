@@ -375,6 +375,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Text("Key কারো সঙ্গে share কোরো না sir, screenshot-এও দেখিও না।",
                     color = Color(0xFFFF8A80), fontSize = 12.sp)
                 Button(onClick = {
+                    val k = Gemini.cleanKey(keyInput)
+                    keyInput = k
+                    getSharedPreferences("ayla", MODE_PRIVATE).edit()
+                        .putString("gemini_key", k).apply()
+                    status.value = Lang.pick(this@MainActivity,
+                        "key test করছি sir...", "Testing key, sir...")
+                    Thread {
+                        val result = Gemini.testKey(this@MainActivity, k)
+                        runOnUiThread { status.value = result }
+                    }.start()
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("✅ Key test করো (কাজ করে কিনা দেখো)")
+                }
+                Button(onClick = {
                     keyInput = Gemini.cleanKey(keyInput)
                     getSharedPreferences("ayla", MODE_PRIVATE).edit()
                         .putString("gemini_key", keyInput).apply()
