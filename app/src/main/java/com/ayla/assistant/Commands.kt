@@ -16,6 +16,10 @@ object Commands {
     // Roman Bangla and English variants all map to one form before matching.
     fun normalize(raw: String): String {
         var t = raw.lowercase().trim()
+        // Bengali digits -> English digits so alarm/call/timer parse.
+        val bnDigits = "০১২৩৪৫৬৭৮৯"
+        t = t.map { ch -> val i = bnDigits.indexOf(ch)
+            if (i >= 0) ('0' + i) else ch }.joinToString("")
         val fixes = listOf(
             "ফেইসবুক" to "ফেসবুক", "ফেস বুক" to "ফেসবুক", "face book" to "facebook",
             "fesbuk" to "facebook", "facebuk" to "facebook", "fb" to "facebook",
@@ -78,6 +82,141 @@ object Commands {
             return if (svc != null && svc.goBack()) "Sure sir"
             else p("sir, back-এর জন্য Screenshot permission চালু করো",
                 "Sir, please turn on Screenshot permission for back")
+        }
+        if (t.contains("recent") || t.contains("রিসেন্ট") ||
+            t.contains("সাম্প্রতিক অ্যাপ")) {
+            val svc = AylaAccessibilityService.instance
+            return if (svc != null && svc.recents()) "Sure sir"
+            else p("sir, এর জন্য Screenshot permission চালু করো",
+                "Sir, please turn on Screenshot permission for that")
+        }
+        if (t.contains("notification") || t.contains("নোটিফিকেশন")) {
+            val svc = AylaAccessibilityService.instance
+            return if (svc != null && svc.notifications()) "Sure sir"
+            else p("sir, এর জন্য Screenshot permission চালু করো",
+                "Sir, please turn on Screenshot permission for that")
+        }
+        if (t.contains("scroll down") || t.contains("নিচে যাও") ||
+            t.contains("নিচে স্ক্রল") || t == "scroll") {
+            val svc = AylaAccessibilityService.instance
+            return if (svc != null && svc.scroll(true)) "Sure sir"
+            else p("sir, scroll-এর জন্য Screenshot permission চালু করো",
+                "Sir, please turn on Screenshot permission to scroll")
+        }
+        if (t.contains("scroll up") || t.contains("উপরে যাও") ||
+            t.contains("উপরে স্ক্রল")) {
+            val svc = AylaAccessibilityService.instance
+            return if (svc != null && svc.scroll(false)) "Sure sir"
+            else p("sir, scroll-এর জন্য Screenshot permission চালু করো",
+                "Sir, please turn on Screenshot permission to scroll")
+        }
+        if (t.contains("lock") && (t.contains("screen") || t.contains("স্ক্রিন") ||
+            t.contains("phone") || t.contains("ফোন"))) {
+            val svc = AylaAccessibilityService.instance
+            return if (svc != null && svc.lockScreen())
+                p("Sure sir, screen lock করলাম", "Sure sir, screen locked")
+            else p("sir, lock-এর জন্য Screenshot permission চালু করো",
+                "Sir, please turn on Screenshot permission to lock")
+        }
+        // Settings panels by voice.
+        val panel = when {
+            t.contains("wifi") || t.contains("ওয়াইফাই") ->
+                android.provider.Settings.ACTION_WIFI_SETTINGS to "Wi-Fi"
+            t.contains("bluetooth") || t.contains("ব্লুটুথ") ->
+                android.provider.Settings.ACTION_BLUETOOTH_SETTINGS to "Bluetooth"
+            t.contains("brightness") || t.contains("ব্রাইটনেস") ||
+                t.contains("আলো বাড়াও") || t.contains("আলো কমাও") ->
+                android.provider.Settings.ACTION_DISPLAY_SETTINGS to "Display"
+            t.contains("airplane") || t.contains("বিমান মোড") ||
+                t.contains("flight mode") ->
+                android.provider.Settings.ACTION_AIRPLANE_MODE_SETTINGS to "Airplane mode"
+            t.contains("mobile data") || t.contains("মোবাইল ডাটা") ||
+                t.contains("data settings") ->
+                android.provider.Settings.ACTION_DATA_ROAMING_SETTINGS to "Mobile data"
+            t.contains("sound settings") || t.contains("সাউন্ড সেটিংস") ->
+                android.provider.Settings.ACTION_SOUND_SETTINGS to "Sound"
+            else -> null
+        }
+        if (panel != null) {
+            return try {
+                launch(ctx, Intent(panel.first))
+                p("Sure sir, ${panel.second} settings open করছি",
+                    "Sure sir, opening ${panel.second} settings")
+            } catch (e: Exception) {
+                p("settings খোলা গেল না sir", "Could not open settings, sir")
+            }
+        }
+        // Timer: "timer 5 minute", "৫ মিনিটের টাইমার"
+        if (t.contains("timer") || t.contains("টাইমার")) {
+            val mins = Regex("(\\d+)").find(t)?.groupValues?.get(1)?.toIntOrNull()
+            if (mins != null && mins in 1..1440) {
+                return try {
+                    launch(ctx, Intent(android.provider.AlarmClock.ACTION_SET_TIMER).apply {
+                        putExtra(android.provider.AlarmClock.EXTRA_LENGTH, mins * 60)
+                        putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+                    })
+                    p("Sure sir, $mins মিনিটের timer বসাচ্ছি",
+                        "Sure sir, setting a $mins minute timer")
+                } catch (e: Exception) {
+                    p("timer বসানো গেল না sir", "Could not set the timer, sir")
+                }
+            }
+            return p("sir, কত মিনিটের timer দেব বলো", "Sir, how many minutes?")
+        }
+        // Note / remember (shared in-app + wake path).
+        if (t.contains("কী মনে রেখেছ") || t.contains("নোট দেখাও") ||
+            t.contains("নোট কী") || t.contains("what did i note")) {
+            val note = ctx.getSharedPreferences("ayla", Context.MODE_PRIVATE)
+                .getString("note", "") ?: ""
+            return if (note.isEmpty()) p("কোনো নোট সেভ নেই sir", "No note saved, sir")
+            else p("তোমার নোট: $note", "Your note: $note")
+        }
+        if (t.contains("মনে রাখ") || t.startsWith("note ") ||
+            t.contains("নোট করো") || t.contains("remember this")) {
+            val note = raw.replace("মনে রাখো", "").replace("মনে রাখ", "")
+                .replace("নোট করো", "").replace("remember this", "")
+                .replace("note", "").trim()
+            if (note.isNotEmpty()) {
+                ctx.getSharedPreferences("ayla", Context.MODE_PRIVATE).edit()
+                    .putString("note", note).apply()
+                return p("Sure sir, মনে রাখলাম: $note", "Sure sir, noted: $note")
+            }
+        }
+        // WhatsApp message to a number: "whatsapp 01xxx bolo hello"
+        if ((t.contains("whatsapp") || t.contains("হোয়াটসঅ্যাপ")) &&
+            (t.contains("message") || t.contains("মেসেজ") || t.contains("বলো") ||
+                t.contains("পাঠাও"))) {
+            val num = Regex("[+]?\\d[\\d\\s-]{6,}").find(t)?.value
+                ?.replace(Regex("[\\s-]"), "")
+            if (num != null) {
+                val msg = raw.substringAfter("বলো", "").substringAfter("message", "")
+                    .trim()
+                return try {
+                    val uri = "https://wa.me/" + num.removePrefix("+") +
+                        if (msg.isNotEmpty()) "?text=" + android.net.Uri.encode(msg) else ""
+                    launch(ctx, Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)))
+                    p("Sure sir, WhatsApp message খুলছি", "Sure sir, opening WhatsApp message")
+                } catch (e: Exception) {
+                    p("WhatsApp খোলা গেল না sir", "Could not open WhatsApp, sir")
+                }
+            }
+            return p("sir, কোন নম্বরে WhatsApp message পাঠাব বলো",
+                "Sir, which number should I message on WhatsApp?")
+        }
+        // SMS to a number.
+        if (t.contains("sms") || t.contains("এসএমএস") ||
+            (t.contains("message") && t.contains("পাঠাও"))) {
+            val num = Regex("[+]?\\d[\\d\\s-]{6,}").find(t)?.value
+                ?.replace(Regex("[\\s-]"), "")
+            if (num != null) {
+                return try {
+                    launch(ctx, Intent(Intent.ACTION_SENDTO,
+                        android.net.Uri.parse("smsto:$num")))
+                    p("Sure sir, SMS খুলছি", "Sure sir, opening SMS")
+                } catch (e: Exception) {
+                    p("SMS খোলা গেল না sir", "Could not open SMS, sir")
+                }
+            }
         }
         // Torch before generic close ("টর্চ বন্ধ করো" must not just go home).
         if (t.contains("টর্চ")) {
@@ -158,7 +297,7 @@ object Commands {
                 .replace("google-এ খুঁজো", "").replace("গুগলে খুঁজো", "").trim()
             if (q.isNotEmpty()) {
                 return try {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                    launch(ctx, Intent(Intent.ACTION_VIEW,
                         android.net.Uri.parse("https://www.google.com/search?q=" +
                             android.net.Uri.encode(q)))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -172,7 +311,13 @@ object Commands {
         if (t.contains("alarm") || t.contains("অ্যালার্ম") ||
             t.contains("reminder") || t.contains("মনে করিয়ে")) {
             val m = Regex("(\\d{1,2})(?:[:.](\\d{2}))?").find(t)
-            val hour = m?.groupValues?.get(1)?.toIntOrNull()
+            var hour = m?.groupValues?.get(1)?.toIntOrNull()
+            if (hour != null && hour in 1..12) {
+                if (t.contains("বিকাল") || t.contains("বিকেল") || t.contains("সন্ধ্যা") ||
+                    t.contains("রাত") || t.contains("pm")) hour += 12
+                if ((t.contains("সকাল") || t.contains("ভোর") || t.contains("am")) &&
+                    hour == 12) hour = 0
+            }
             val minute = m?.groupValues?.get(2)?.toIntOrNull() ?: 0
             if (hour != null && hour in 0..23 && minute in 0..59) {
                 return try {
@@ -182,7 +327,7 @@ object Commands {
                         putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    ctx.startActivity(i)
+                    launch(ctx, i)
                     p("Sure sir, $hour:$minute-এ alarm বসাচ্ছি",
                         "Sure sir, setting alarm for $hour:$minute")
                 } catch (e: Exception) {
@@ -197,7 +342,7 @@ object Commands {
             val num = Regex("[+\\d][\\d\\s-]{5,}").find(t)?.value?.replace(" ", "")
             if (num != null) {
                 return try {
-                    ctx.startActivity(Intent(Intent.ACTION_DIAL,
+                    launch(ctx, Intent(Intent.ACTION_DIAL,
                         android.net.Uri.parse("tel:$num"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     p("Sure sir, $num-এ call করছি", "Sure sir, calling $num")
@@ -217,7 +362,7 @@ object Commands {
                 .replace("-এ", "").trim()
             if (q.isNotEmpty()) {
                 return try {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                    launch(ctx, Intent(Intent.ACTION_VIEW,
                         android.net.Uri.parse("https://www.youtube.com/results?search_query=" +
                             android.net.Uri.encode(q)))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -236,7 +381,7 @@ object Commands {
                 .replace("কীভাবে যাব", "").replace(" to ", " ").trim()
             if (q.isNotEmpty()) {
                 return try {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                    launch(ctx, Intent(Intent.ACTION_VIEW,
                         android.net.Uri.parse("google.navigation:q=" + android.net.Uri.encode(q)))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     p("Sure sir, $q-এর রাস্তা দেখাচ্ছি", "Sure sir, showing directions to $q")
@@ -317,12 +462,22 @@ object Commands {
         return null
     }
 
+    // Background launches (wake path) need the accessibility context on
+    // Android 14+, otherwise the activity silently never appears.
+    fun launch(ctx: Context, intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val c = AylaAccessibilityService.instance ?: ctx
+        try { c.startActivity(intent) } catch (e: Exception) {
+            ctx.startActivity(intent)
+        }
+    }
+
     private fun goHome(ctx: Context) {
         val i = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        try { ctx.startActivity(i) } catch (e: Exception) { }
+        try { launch(ctx, i) } catch (e: Exception) { }
     }
 
     private fun volume(ctx: Context, up: Boolean) {
@@ -363,7 +518,18 @@ object Commands {
             "গ্যালারি" to "com.miui.gallery", "gallery" to "com.miui.gallery",
             "সেটিংস" to "com.android.settings", "settings" to "com.android.settings",
             "tiktok" to "com.zhiliaoapp.musically", "টিকটক" to "com.zhiliaoapp.musically",
-            "imo" to "com.imo.android.imoim", "ইমো" to "com.imo.android.imoim"
+            "imo" to "com.imo.android.imoim", "ইমো" to "com.imo.android.imoim",
+            "calculator" to "com.miui.calculator", "ক্যালকুলেটর" to "com.miui.calculator",
+            "clock" to "com.android.deskclock", "ঘড়ি" to "com.android.deskclock",
+            "calendar" to "com.android.calendar", "ক্যালেন্ডার" to "com.android.calendar",
+            "play store" to "com.android.vending", "প্লে স্টোর" to "com.android.vending",
+            "photos" to "com.google.android.apps.photos", "ফটো" to "com.google.android.apps.photos",
+            "files" to "com.mi.android.globalFileexplorer", "ফাইল" to "com.mi.android.globalFileexplorer",
+            "notes" to "com.miui.notes", "নোটস" to "com.miui.notes",
+            "recorder" to "com.android.soundrecorder", "রেকর্ডার" to "com.android.soundrecorder",
+            "dialer" to "com.android.contacts", "ফোন" to "com.android.contacts",
+            "contacts" to "com.android.contacts", "কন্টাক্ট" to "com.android.contacts",
+            "efootball" to "jp.konami.pesam", "ইফুটবল" to "jp.konami.pesam"
         )
         // Exact alias, then alias contained in the spoken name.
         val aliasKey = aliases.keys.firstOrNull { it == name }
@@ -372,14 +538,14 @@ object Commands {
             val pkg = aliases[aliasKey]!!
             if (pkg.isEmpty()) {
                 return try {
-                    ctx.startActivity(Intent("android.media.action.IMAGE_CAPTURE")
+                    launch(ctx, Intent("android.media.action.IMAGE_CAPTURE")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); "Camera"
                 } catch (e: Exception) { null }
             }
             val i = ctx.packageManager.getLaunchIntentForPackage(pkg)
             if (i != null) {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                ctx.startActivity(i)
+                launch(ctx, i)
                 return aliasKey.replaceFirstChar { it.uppercase() }
             }
             if (aliasKey == "whatsapp" || aliasKey == "হোয়াটসঅ্যাপ") {
@@ -411,7 +577,7 @@ object Commands {
         val found = best ?: return null
         val i = ctx.packageManager.getLaunchIntentForPackage(found.second) ?: return null
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(i)
+        launch(ctx, i)
         return found.first
     }
 }

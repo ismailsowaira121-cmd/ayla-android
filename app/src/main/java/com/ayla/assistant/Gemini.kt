@@ -242,13 +242,34 @@ object Gemini {
             conn.doOutput = true
             conn.connectTimeout = 30000
             conn.readTimeout = 60000
+            // Conversation memory: last turns from saved chat history so
+            // follow-ups ("আর ওটা?") make sense. Sir's own phone only.
+            val contents = JSONArray()
+            try {
+                val rawHist = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString("history", "") ?: ""
+                val turns = rawHist.split("\n").filter { it.length > 2 }.takeLast(8)
+                for (line in turns) {
+                    val mine = line.startsWith("M|")
+                    val text = line.substring(2).trim()
+                    if (text.isEmpty() || text == prompt) continue
+                    if (text.startsWith("Gemini error")) continue
+                    contents.put(JSONObject()
+                        .put("role", if (mine) "user" else "model")
+                        .put("parts", JSONArray().put(JSONObject().put("text", text))))
+                }
+            } catch (e: Exception) { }
+            contents.put(JSONObject().put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", prompt))))
+            val persona = Personality.systemPrompt(
+                Personality.current(ctx), Lang.current(ctx)) +
+                Lang.pick(ctx,
+                    " উত্তর ছোট রাখো (১-৩ লাইন), যাতে শুনতে সহজ হয়। আগের কথার ধারাবাহিকতা মনে রাখো।",
+                    " Keep replies short (1-3 lines) so they are easy to hear. Remember the conversation context.")
             val body = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray()
-                    .put(JSONObject().put("text",
-                        Personality.systemPrompt(
-                            Personality.current(ctx), Lang.current(ctx))))))
-                .put("contents", JSONArray().put(JSONObject()
-                    .put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                    .put(JSONObject().put("text", persona))))
+                .put("contents", contents)
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream

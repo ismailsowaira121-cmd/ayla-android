@@ -402,7 +402,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             }
             for (text in texts) {
                 val t = normalize(text)
-                if (findWake(t) != null) {
+                if (findWake(t) != null || findModeWake(t) != null) {
                     if (process(text)) {
                         cancelRecognizer()
                         if (running) scheduleRestart(1800)
@@ -498,6 +498,34 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         return t.replace(Regex("[।,.!?]"), "").replace(Regex("\\s+"), " ").trim()
     }
 
+    // "Hey JARVIS" / "হেই ভেনম" wakes straight into that mode.
+    private fun findModeWake(t: String): Pair<AylaMode, String>? {
+        for (mode in Personality.modes) {
+            if (mode.id == "ayla") continue
+            for (alias in mode.aliases) {
+                for (prefix in listOf("hey ", "hi ", "hello ", "হেই ", "হে ", "এই ")) {
+                    val wake = prefix + alias
+                    val idx = t.indexOf(wake)
+                    if (idx >= 0) return mode to
+                        t.substring(idx + wake.length).trim()
+                }
+            }
+        }
+        return null
+    }
+
+    private fun chime() {
+        val on = getSharedPreferences("ayla", MODE_PRIVATE)
+            .getBoolean("wake_chime", true)
+        if (!on) return
+        try {
+            val tg = android.media.ToneGenerator(
+                android.media.AudioManager.STREAM_NOTIFICATION, 60)
+            tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 140)
+            handler.postDelayed({ try { tg.release() } catch (e: Exception) { } }, 400)
+        } catch (e: Exception) { }
+    }
+
     private fun findWake(t: String): Pair<String, String>? {
         val wakes = listOf(
             "hey ayla", "hi ayla", "hello ayla", "hey aila", "hi aila",
@@ -530,12 +558,25 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         val t = normalize(rawText)
         if (t.isEmpty()) return false
 
-        val command: String
+        var command: String
         if (now < awaitingUntil) {
             command = t
         } else {
-            val wake = findWake(t) ?: return false
-            command = wake.second
+            val modeWake = findModeWake(t)
+            if (modeWake != null) {
+                Personality.set(this, modeWake.first)
+                command = modeWake.second
+                if (command.isEmpty()) {
+                    lastHandledAt = now
+                    awaitingUntil = now + 15000
+                    chime()
+                    speak(Personality.greeting(modeWake.first, Lang.current(this)))
+                    return true
+                }
+            } else {
+                val wake = findWake(t) ?: return false
+                command = wake.second
+            }
         }
 
         lastHandledAt = now
@@ -575,6 +616,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         }
         if (command.isEmpty() || command == "শোনো" || command == "শুনছো" || command == "listen") {
             awaitingUntil = now + 15000
+            chime()
             speak(Personality.listenLine(Personality.current(this), Lang.current(this)))
             return true
         }

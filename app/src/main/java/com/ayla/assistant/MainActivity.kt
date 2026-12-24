@@ -22,6 +22,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -155,13 +156,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("AYLA 2.0", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
+                Text("AYLA 2.1", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { showKey = !showKey }) { Text("⚙️ Settings", color = Color(0xFF80DEEA)) }
                 TextButton(onClick = { messages.clear(); saveHistory(); status.value = "হিস্ট্রি মুছে দিলাম" }) { Text("🗑 History", color = Color(0xFF80DEEA)) }
             }
             PersonalityCore(mode)
-            Text(mode.label + " MODE • AYLA 2.0", color = accent, fontSize = 11.sp,
+            Text(mode.label + " MODE • AYLA 2.1", color = accent, fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally))
             Text(if (Lang.isEnglishCode(lang)) "Language: English ✓ saved" else "ভাষা: বাংলা ✓ সেভ করা",
                 color = Color.Gray, fontSize = 11.sp,
@@ -192,8 +193,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                   .verticalScroll(rememberScrollState())) {
                 Text("শুধু এই ৩টা ধাপ করো sir, বাকি সব নিচে।", color = Color(0xFF80DEEA), fontWeight = FontWeight.Bold)
                 val pkgInfo = try { packageManager.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
-                Text("AYLA Build " + (pkgInfo?.versionCode ?: 5) +
-                    " · version " + (pkgInfo?.versionName ?: "2.0.3"),
+                Text("AYLA Build " + (pkgInfo?.versionCode ?: 6) +
+                    " · version " + (pkgInfo?.versionName ?: "2.1.0"),
                     color = Color(0xFF80DEEA), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Button(onClick = {
                     try { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) { }
@@ -342,6 +343,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         else "সবার voice-এ command নেবে sir"
                     })
                 }
+                var chimeOn by remember { mutableStateOf(
+                    wakePrefs.getBoolean("wake_chime", true)) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Hey AYLA শুনলে ছোট beep শব্দ",
+                        color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = chimeOn, onCheckedChange = {
+                        chimeOn = it
+                        wakePrefs.edit().putBoolean("wake_chime", it).apply()
+                    })
+                }
                 TextButton(onClick = { showMore = !showMore }) { Text(if (showMore) "আরও setting বন্ধ করো" else "আরও setting (key, PIN, ভাষা) ▾", color = Color(0xFF80DEEA)) }
                 if (showMore) {
                 var showKeyText by remember { mutableStateOf(false) }
@@ -440,15 +451,60 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Spacer(Modifier.height(8.dp))
               }
             }
-            Text(status.value, color = Color(0xFF80DEEA), fontSize = 14.sp)
-            Spacer(Modifier.height(10.dp))
+            val listeningNow = status.value.contains("শুনছি") ||
+                status.value.contains("Listening") || status.value.contains("ভাবছি") ||
+                status.value.contains("Thinking")
+            if (listeningNow) {
+                val wave = rememberInfiniteTransition(label = "wave")
+                Row(Modifier.align(Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    for (i in 0 until 7) {
+                        val h by wave.animateFloat(
+                            initialValue = 6f, targetValue = 26f,
+                            animationSpec = infiniteRepeatable(
+                                tween(420 + i * 90), RepeatMode.Reverse),
+                            label = "bar$i")
+                        Box(Modifier.width(5.dp).height(h.dp)
+                            .background(accent, RoundedCornerShape(3.dp)))
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+            Text(status.value, color = Color(0xFF80DEEA), fontSize = 14.sp,
+                modifier = Modifier.align(Alignment.CenterHorizontally))
+            Spacer(Modifier.height(8.dp))
+            // Quick command chips: tap = say it.
+            val suggestions = if (Lang.isEnglishCode(lang)) listOf(
+                "Open Facebook", "Torch on", "Battery", "What time",
+                "Play music", "Screenshot")
+            else listOf(
+                "ফেসবুক খোলো", "টর্চ জ্বালাও", "ব্যাটারি কত", "কয়টা বাজে",
+                "গান চালাও", "স্ক্রিনশট নাও")
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                suggestions.forEach { sug ->
+                    Surface(shape = RoundedCornerShape(50),
+                        color = Color(0xFF101B30),
+                        modifier = Modifier.clickable { handle(sug) }) {
+                        Text(sug, color = soft, fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(messages) { m ->
                     Row(Modifier.fillMaxWidth(),
                         horizontalArrangement = if (m.mine) Arrangement.End else Arrangement.Start) {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (m.mine) Color(0xFF7C4DFF) else Color(0xFF101B30)
+                            shape = RoundedCornerShape(
+                                topStart = 18.dp, topEnd = 18.dp,
+                                bottomStart = if (m.mine) 18.dp else 4.dp,
+                                bottomEnd = if (m.mine) 4.dp else 18.dp),
+                            color = if (m.mine) Color(0xFF1B2A4A) else Color(0xFF101B30),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp, if (m.mine) accent else Color(0xFF1E2C47))
                         ) {
                             Text(m.text, color = Color.White, fontSize = 16.sp,
                                 modifier = Modifier.padding(12.dp))
