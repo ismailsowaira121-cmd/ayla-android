@@ -156,13 +156,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("AYLA 2.1", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
+                Text("AYLA 2.2", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { showKey = !showKey }) { Text("⚙️ Settings", color = Color(0xFF80DEEA)) }
                 TextButton(onClick = { messages.clear(); saveHistory(); status.value = "হিস্ট্রি মুছে দিলাম" }) { Text("🗑 History", color = Color(0xFF80DEEA)) }
             }
             PersonalityCore(mode)
-            Text(mode.label + " MODE • AYLA 2.1", color = accent, fontSize = 11.sp,
+            Text(mode.label + " MODE • AYLA 2.2", color = accent, fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally))
             Text(if (Lang.isEnglishCode(lang)) "Language: English ✓ saved" else "ভাষা: বাংলা ✓ সেভ করা",
                 color = Color.Gray, fontSize = 11.sp,
@@ -193,9 +193,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                   .verticalScroll(rememberScrollState())) {
                 Text("শুধু এই ৩টা ধাপ করো sir, বাকি সব নিচে।", color = Color(0xFF80DEEA), fontWeight = FontWeight.Bold)
                 val pkgInfo = try { packageManager.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
-                Text("AYLA Build " + (pkgInfo?.versionCode ?: 6) +
-                    " · version " + (pkgInfo?.versionName ?: "2.1.0"),
+                Text("AYLA Build " + (pkgInfo?.versionCode ?: 7) +
+                    " · version " + (pkgInfo?.versionName ?: "2.2"),
                     color = Color(0xFF80DEEA), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(if (Lang.isEnglishCode(lang)) "🔊 AI voices — tap to hear each one"
+                    else "🔊 AI voice — চাপ দিলে শুনতে পাবে",
+                    color = Color.White, fontWeight = FontWeight.Bold)
+                Text(if (Lang.isEnglishCode(lang))
+                        "Each AI has its own voice in English and Bangla. Tap a name to hear it in the saved language."
+                    else "প্রতিটা AI-র নিজস্ব voice, English আর বাংলায়। নামে চাপ দিলে সেভ করা ভাষায় শুনতে পাবে।",
+                    color = Color.Gray, fontSize = 12.sp)
+                Personality.modes.chunked(3).forEach { rowModes ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rowModes.forEach { m ->
+                            Button(onClick = { speakAs(m, Personality.sampleLine(m, Lang.current(this@MainActivity))) },
+                                modifier = Modifier.weight(1f)) {
+                                Text("🔊 " + m.label, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
                 Button(onClick = {
                     try { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) { }
                 }, modifier = Modifier.fillMaxWidth()) {
@@ -663,8 +680,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Personality.greeting(Personality.current(this), Lang.current(this))
             t.contains("তোমার নাম") || t.contains("নাম কী") || t.contains("your name") ->
                 Lang.pick(this,
-                    "আমি AYLA 2.0, এখন " + Personality.current(this).label + " mode-এ আছি sir।",
-                    "I am AYLA 2.0, currently in " + Personality.current(this).label + " mode, sir.")
+                    "আমি AYLA 2.2, এখন " + Personality.current(this).label + " mode-এ আছি sir।",
+                    "I am AYLA 2.2, currently in " + Personality.current(this).label + " mode, sir.")
             t.contains("কেমন আছ") || t.contains("how are you") ->
                 Lang.pick(this, "আমি ভালো আছি sir। তুমি কেমন আছো?", "I am fine, sir. How are you?")
             t.contains("কয়টা") || t.contains("সময়") || t.contains("what time") ->
@@ -732,6 +749,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     // initializing (e.g. mode tapped right after opening), the latest
     // line is queued and spoken as soon as the engine is ready, so a
     // mode switch always talks back right away.
+    // Voice preview: speak one line in another mode's voice without
+    // switching mode or adding to chat history.
+    private fun speakAs(mode: AylaMode, text: String) {
+        if (!ttsReady) { pendingSpeak = text; return }
+        try { tts?.stop() } catch (e: Exception) { }
+        Personality.applyVoice(tts, mode, Lang.current(this))
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla-preview")
+        status.value = mode.label + " voice"
+    }
+
     private fun speak(text: String) {
         if (!ttsReady) { pendingSpeak = text; return }
         try { tts?.stop() } catch (e: Exception) { }
@@ -745,7 +772,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             // Pre-warm: cache every mode's voice now so the first switch
             // to any mode speaks with zero voice-scan delay.
             val lang = Lang.current(this)
-            Personality.modes.forEach { Personality.applyVoice(tts, it, lang) }
+            Personality.modes.forEach { m ->
+                Personality.applyVoice(tts, m, Lang.BANGLA)
+                Personality.applyVoice(tts, m, Lang.ENGLISH)
+            }
             Personality.applyVoice(tts, Personality.current(this), lang)
             pendingSpeak?.let { pendingSpeak = null; speak(it) }
         }

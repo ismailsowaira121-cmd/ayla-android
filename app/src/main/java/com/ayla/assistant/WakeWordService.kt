@@ -146,7 +146,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
             val lang = Lang.current(this)
-            Personality.modes.forEach { Personality.applyVoice(tts, it, lang) }
+            Personality.modes.forEach { m -> Personality.applyVoice(tts, m, Lang.BANGLA); Personality.applyVoice(tts, m, Lang.ENGLISH) }
             Personality.applyVoice(tts, Personality.current(this), lang)
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) { speaking = true }

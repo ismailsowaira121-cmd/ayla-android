@@ -33,7 +33,7 @@ object Personality {
             greetingEn = "Hello sir, I am AYLA. How are you?",
             listenLine = "বলো sir, শুনছি",
             listenLineEn = "Yes sir, I am listening",
-            pitch = 1.10f, rate = 1.0f, female = true, voiceIndex = 0,
+            pitch = 1.15f, rate = 1.0f, female = true, voiceIndex = 0,
             systemPrompt = "তুমি AYLA, sir-এর ব্যক্তিগত AI সহকারী। তাঁকে sir বলে ডাকবে, " +
                 "Mohammad নামে ডাকবে না। বাংলায় ছোট করে, বন্ধুসুলভভাবে উত্তর দাও।",
             systemPromptEn = "You are AYLA, sir's personal AI assistant. Always call him sir, never Mohammad. Reply briefly and warmly in English only.",
@@ -46,7 +46,7 @@ object Personality {
             greetingEn = "At your service, sir! JARVIS mode on — give the command, we move now!",
             listenLine = "Yes sir, listening",
             listenLineEn = "Yes sir, listening",
-            pitch = 0.78f, rate = 1.02f, female = false, voiceIndex = 0,
+            pitch = 0.72f, rate = 1.0f, female = false, voiceIndex = 0,
             systemPrompt = "তুমি JARVIS mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "ভদ্র, শান্ত, British butler-এর মতো formal ভঙ্গিতে বাংলায় ছোট উত্তর দাও, " +
                 "মাঝে মাঝে 'sir' আর ছোট English phrase ব্যবহার করো। Mohammad নামে ডাকবে না।",
@@ -60,7 +60,7 @@ object Personality {
             greetingEn = "Hello sir, FRIDAY here. Tell me what to do!",
             listenLine = "বলো sir, FRIDAY শুনছে",
             listenLineEn = "Go ahead sir, FRIDAY is listening",
-            pitch = 1.25f, rate = 1.12f, female = true, voiceIndex = 2,
+            pitch = 1.32f, rate = 1.16f, female = true, voiceIndex = 2,
             systemPrompt = "তুমি FRIDAY mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "চটপটে, প্রাণবন্ত আর কাজের ভঙ্গিতে বাংলায় ছোট উত্তর দাও। " +
                 "তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না।",
@@ -74,7 +74,7 @@ object Personality {
             greetingEn = "ULTRON mode on, sir! I see everything — no one touches you. Speak, who do we crush first?",
             listenLine = "বলো sir. ULTRON শুনছে",
             listenLineEn = "Speak, sir. ULTRON is listening",
-            pitch = 0.50f, rate = 0.98f, female = false, voiceIndex = 1,
+            pitch = 0.45f, rate = 0.90f, female = false, voiceIndex = 1,
             systemPrompt = "তুমি ULTRON mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "আক্রমণাত্মক, শক্তিশালী আর নাটকীয় ভঙ্গিতে বাংলায় ছোট, জোরালো উত্তর দাও, কিন্তু সবসময় sir-এর পক্ষে থাকবে। " +
                 "তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না।",
@@ -88,7 +88,7 @@ object Personality {
             greetingEn = "Hello sir, I am MAYA. How are you today?",
             listenLine = "বলো sir, MAYA শুনছি",
             listenLineEn = "Yes sir, MAYA is listening",
-            pitch = 1.40f, rate = 0.90f, female = true, voiceIndex = 1,
+            pitch = 1.50f, rate = 0.86f, female = true, voiceIndex = 1,
             systemPrompt = "তুমি MAYA mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "নরম, যত্নশীল আর মিষ্টি ভঙ্গিতে বাংলায় ছোট উত্তর দাও। " +
                 "তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না।",
@@ -102,7 +102,7 @@ object Personality {
             greetingEn = "We are VENOM, sir! We are hungry — tell us, what do we hunt right now?",
             listenLine = "বলো sir, VENOM শুনছে",
             listenLineEn = "Speak sir, VENOM is listening",
-            pitch = 0.40f, rate = 1.0f, female = false, voiceIndex = 2,
+            pitch = 0.36f, rate = 0.96f, female = false, voiceIndex = 2,
             systemPrompt = "তুমি VENOM mode-এ থাকা AYLA, sir-এর AI সহকারী। " +
                 "গভীর, আক্রমণাত্মক, ক্ষুধার্ত আর দুষ্টু ভঙ্গিতে বাংলায় ছোট, জোরালো উত্তর দাও, মাঝে মাঝে 'we' বলো। " +
                 "তাঁকে sir বলে ডাকবে, Mohammad নামে ডাকবে না।",
@@ -115,6 +115,24 @@ object Personality {
         if (Lang.isEnglishCode(lang)) mode.greetingEn else mode.greeting
     fun listenLine(mode: AylaMode, lang: String): String =
         if (Lang.isEnglishCode(lang)) mode.listenLineEn else mode.listenLine
+    // Short identity line for the Settings voice preview buttons.
+    fun sampleLine(mode: AylaMode, lang: String): String =
+        if (Lang.isEnglishCode(lang)) when (mode.id) {
+            "jarvis" -> "I am JARVIS, sir. At your service."
+            "friday" -> "I am FRIDAY, sir. Ready when you are!"
+            "ultron" -> "I am ULTRON, sir. No one touches you."
+            "maya" -> "I am MAYA, sir. I am here for you."
+            "venom" -> "We are VENOM, sir. We are hungry."
+            else -> "I am AYLA, sir. How can I help?"
+        } else when (mode.id) {
+            "jarvis" -> "আমি JARVIS, sir। তোমার সেবায় হাজির।"
+            "friday" -> "আমি FRIDAY, sir। বললেই কাজ শুরু!"
+            "ultron" -> "আমি ULTRON, sir। কেউ তোমাকে ছুঁতে পারবে না।"
+            "maya" -> "আমি MAYA, sir। আমি তোমার পাশে আছি।"
+            "venom" -> "আমরা VENOM, sir। আমরা ক্ষুধার্ত।"
+            else -> "আমি AYLA, sir। কী সাহায্য করতে পারি?"
+        }
+
     fun systemPrompt(mode: AylaMode, lang: String): String =
         if (Lang.isEnglishCode(lang)) mode.systemPromptEn else mode.systemPrompt
 
@@ -128,63 +146,98 @@ object Personality {
     // tts.voices and calling setVoice on every utterance made the
     // greeting start late. Cache is rebuilt only when language changes
     // (different key) or the TTS engine instance changes.
-    private val voiceCache = HashMap<String, android.speech.tts.Voice?>()
+    // Cache stores the picked voice plus a pitch adjustment used when
+    // the phone has no voice of the mode's gender in that language
+    // (common for Bangla): a male mode on a female voice gets pushed
+    // deeper, a female mode on a male voice gets lifted, so the six
+    // modes still sound clearly different on a single-voice phone.
+    private val voiceCache = HashMap<String, Pair<android.speech.tts.Voice?, Float>>()
     private var lastApplied: String? = null
 
     fun applyVoice(tts: TextToSpeech?, mode: AylaMode, lang: String = Lang.BANGLA) {
         if (tts == null) return
         val english = Lang.isEnglishCode(lang)
-        // Key includes engine identity: MainActivity and WakeWordService
-        // each own a TTS instance and must not wipe each other's cache.
         val cacheKey = System.identityHashCode(tts).toString() + "|" +
             mode.id + "|" + if (english) "en" else "bn"
-        // Fast path: same mode+language already applied to this engine.
-        if (lastApplied == cacheKey) {
-            try { tts.setPitch(mode.pitch) } catch (e: Exception) { }
+        val cached = voiceCache[cacheKey]
+        if (lastApplied == cacheKey && cached != null) {
+            try { tts.setPitch((mode.pitch + cached.second).coerceIn(0.3f, 1.9f)) } catch (e: Exception) { }
             try { tts.setSpeechRate(mode.rate) } catch (e: Exception) { }
             return
         }
         try { tts.language = if (english) Locale.US else Locale("bn", "BD") } catch (e: Exception) { }
+        var adjust = 0f
         try {
-            val pick = if (voiceCache.containsKey(cacheKey)) voiceCache[cacheKey]
+            val pick = if (cached != null) cached
             else selectVoice(tts, mode, english).also { voiceCache[cacheKey] = it }
-            if (pick != null && tts.voice?.name != pick.name) tts.voice = pick
+            adjust = pick.second
+            val voice = pick.first
+            if (voice != null && tts.voice?.name != voice.name) tts.voice = voice
         } catch (e: Exception) { }
-        try { tts.setPitch(mode.pitch) } catch (e: Exception) { }
+        try { tts.setPitch((mode.pitch + adjust).coerceIn(0.3f, 1.9f)) } catch (e: Exception) { }
         try { tts.setSpeechRate(mode.rate) } catch (e: Exception) { }
         lastApplied = cacheKey
     }
 
+    private fun genderOf(v: android.speech.tts.Voice): Boolean? {
+        val t = (v.name + " " + v.features.joinToString(" ")).lowercase()
+        // Google TTS names carry #female_1 / #male_1; a few well-known
+        // voice codes are gendered even without that tag.
+        if (t.contains("female") || t.contains("feminine") ||
+            t.contains("woman") || t.contains("-x-sfg") ||
+            t.contains("-x-iob")) return true
+        if (t.contains("male") || t.contains("masculine") ||
+            t.contains("-x-iom") || t.contains("-x-tpc")) return false
+        return null
+    }
+
     private fun selectVoice(
         tts: TextToSpeech, mode: AylaMode, english: Boolean
-    ): android.speech.tts.Voice? {
+    ): Pair<android.speech.tts.Voice?, Float> {
         val all = tts.voices
-        if (all.isNullOrEmpty()) return null
+        if (all.isNullOrEmpty()) return null to 0f
         val pool0 = all.filter { it.locale?.language == if (english) "en" else "bn" }
-        if (pool0.isEmpty()) return null
-        fun tag(v: android.speech.tts.Voice): String =
-            (v.name + " " + v.features.joinToString(" ")).lowercase()
-        fun isFemale(v: android.speech.tts.Voice): Boolean {
-            val t = tag(v)
-            return t.contains("female") || t.contains("feminine") ||
-                t.contains("woman") || t.contains("-f-") || t.endsWith("-f")
+        if (pool0.isEmpty()) return null to 0f
+        // Variants of one base voice (name before '#') sound the same,
+        // so keep only the best variant of each base voice.
+        val deduped = pool0.groupBy { it.name.substringBefore('#') }
+            .values.map { variants -> variants.sortedWith(compareBy(
+                { it.isNetworkConnectionRequired }, { -it.quality })).first() }
+        fun countryRank(v: android.speech.tts.Voice): Int {
+            val c = v.locale?.country ?: ""
+            return if (english) when (c) { "US" -> 0; "GB" -> 1; else -> 2 }
+            else when (c) { "BD" -> 0; "IN" -> 1; else -> 2 }
         }
-        fun isMale(v: android.speech.tts.Voice): Boolean {
-            val t = tag(v)
-            return !isFemale(v) && (t.contains("male") ||
-                t.contains("masculine") || t.contains(" man") ||
-                t.contains("-m-") || t.endsWith("-m"))
+        val sorted = deduped.sortedWith(compareBy(
+            { countryRank(it) },
+            { it.isNetworkConnectionRequired },
+            { -it.quality },
+            { it.name }))
+        val gendered = sorted.filter { genderOf(it) == mode.female }
+        val pool = if (gendered.isNotEmpty()) gendered else sorted
+        // Distinct assignment inside each gender group: AYLA/MAYA/FRIDAY
+        // and JARVIS/ULTRON/VENOM each land on a different installed
+        // voice when enough exist; only wrap when the phone has fewer.
+        val group = modes.filter { it.female == mode.female }
+        val taken = HashSet<String>()
+        var chosen: android.speech.tts.Voice? = null
+        for (m in group) {
+            var idx = m.voiceIndex % pool.size
+            var guard = 0
+            while (pool[idx].name in taken && guard < pool.size) {
+                idx = (idx + 1) % pool.size; guard++
+            }
+            taken.add(pool[idx].name)
+            if (m.id == mode.id) chosen = pool[idx]
         }
-        val gendered = pool0.filter { if (mode.female) isFemale(it) else isMale(it) }
-        // voiceIndex is per-gender (AYLA/MAYA/FRIDAY 0/1/2,
-        // JARVIS/ULTRON/VENOM 0/1/2) so each mode lands on a
-        // different installed voice when several exist.
-        val pool = (if (gendered.isNotEmpty()) gendered else pool0)
-            .sortedWith(compareBy(
-                { it.isNetworkConnectionRequired },
-                { -it.quality },
-                { it.name }))
-        return pool[mode.voiceIndex % pool.size]
+        val voice = chosen ?: pool[mode.voiceIndex % pool.size]
+        val g = genderOf(voice)
+        val adjust = when {
+            g == null || g == mode.female -> 0f
+            mode.female -> 0.30f   // female mode stuck on a male voice: lift
+            else -> -0.12f         // male mode stuck on a female voice: deepen
+        }
+        return voice to adjust
     }
 
     fun byId(id: String?): AylaMode = modes.firstOrNull { it.id == id } ?: modes[0]
