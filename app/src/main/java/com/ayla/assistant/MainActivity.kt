@@ -324,6 +324,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             color = Color(0xFF80DEEA), fontSize = 13.sp)
                         if (lastError.isNotEmpty())
                             Text("শেষ সমস্যা: $lastError", color = Color(0xFFFF8A80), fontSize = 13.sp)
+                        var battMode by remember { mutableStateOf(
+                            wakePrefs.getString("wake_battery_mode", "balanced") ?: "balanced") }
+                        Text("Battery mode: " + when (battMode) {
+                            "always" -> "Always (screen বন্ধ থাকলেও শুনবে, battery বেশি লাগবে)"
+                            else -> "Balanced ✅ (screen চালু থাকলে শুনবে, battery কম লাগবে)"
+                        }, color = Color(0xFF80DEEA), fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(onClick = {
+                                battMode = "balanced"
+                                wakePrefs.edit().putString("wake_battery_mode", "balanced").apply()
+                                if (wakeOn) { stopWakeWord(); startWakeWord() }
+                            }, modifier = Modifier.weight(1f)) {
+                                Text((if (battMode == "balanced") "✓ " else "") + "Balanced", fontSize = 12.sp)
+                            }
+                            Button(onClick = {
+                                battMode = "always"
+                                wakePrefs.edit().putString("wake_battery_mode", "always").apply()
+                                if (wakeOn) { stopWakeWord(); startWakeWord() }
+                            }, modifier = Modifier.weight(1f)) {
+                                Text((if (battMode == "always") "✓ " else "") + "Always", fontSize = 12.sp)
+                            }
+                        }
+                        Text("ব্যাটারি ২০%-এর নিচে গেলে Hey AYLA নিজে থামবে, battery বাঁচাতে।",
+                            color = Color.Gray, fontSize = 12.sp)
+                        Text("Outside test: ১) উপরের সব ✅ কিনা দেখো  ২) Facebook খোলো  ৩) বলো: Hey AYLA  ৪) beep/উত্তর শুনে বলো: YouTube খোলো / home যাও / screenshot নাও",
+                            color = Color.White, fontSize = 12.sp)
                         Text("কাজ না করলে এই status-এর screenshot পাঠাও sir।",
                             color = Color.Gray, fontSize = 12.sp)
                     }

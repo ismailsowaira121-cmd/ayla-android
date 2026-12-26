@@ -9,6 +9,9 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
+import android.os.BatteryManager
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.camera2.CameraManager
@@ -66,6 +69,32 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     // after a wake word produced two startListening calls ~350ms apart.
     // That rapid loop is what triggers error 10 (ERROR_TOO_MANY_REQUESTS).
     private val restartRunnable = Runnable { startListening() }
+    @Volatile private var screenOn = true
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOn = false
+                    if (batteryMode() == "balanced") {
+                        // Battery saving: pause listening while screen is off.
+                        handler.removeCallbacks(restartRunnable)
+                        cancelRecognizer()
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenOn = true
+                    if (running) scheduleRestart(600)
+                }
+            }
+        }
+    }
+    private fun batteryMode(): String =
+        getSharedPreferences("ayla", MODE_PRIVATE)
+            .getString("wake_battery_mode", "balanced") ?: "balanced"
+    private fun batteryPercent(): Int {
+        val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    }
     private val watchdogRunnable = Runnable {
         if (running && listening) {
             // Recognizer went silent without results/error (server disconnect).
@@ -83,7 +112,17 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         Lang.current(this) // migrate old Hindi value to Bangla once
         tts = TextToSpeech(this, this)
         startAsForeground()
-        acquireWakeLock()
+        // No continuous wake lock in Balanced mode (battery saving);
+        // only Always mode holds it so screen-off wake can work.
+        if (batteryMode() == "always") acquireWakeLock()
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            screenOn = pm.isInteractive
+            registerReceiver(screenReceiver, IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            })
+        } catch (e: Exception) { }
         running = true
         isRunning = true
         getSharedPreferences("ayla", MODE_PRIVATE).edit()
@@ -135,6 +174,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         getSharedPreferences("ayla", MODE_PRIVATE).edit()
             .putBoolean("wake_running", false).apply()
         handler.removeCallbacksAndMessages(null)
+        try { unregisterReceiver(screenReceiver) } catch (e: Exception) { }
         destroyRecognizer()
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (e: Exception) { }
         wakeLock = null
@@ -299,7 +339,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
                     // Normal silence. Restart gently, never in a tight loop.
                     consecutiveErrors = 0
-                    scheduleRestart(900)
+                    scheduleRestart(1600) // duty-cycle: less battery, no tight loop
                 }
                 SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> {
                     // Error 10: Google throttled us for restarting too often.
@@ -434,6 +474,14 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
     private fun startListening() {
         if (!running || listening || verifying) return
+        if (batteryMode() == "balanced" && !screenOn) return // resumes on screen on
+        val lowStop = getSharedPreferences("ayla", MODE_PRIVATE)
+            .getBoolean("wake_low_battery_stop", true)
+        if (lowStop && batteryPercent() in 1..19) {
+            recordError("ব্যাটারি ২০%-এর নিচে sir, battery বাঁচাতে Hey AYLA থামানো আছে")
+            scheduleRestart(5 * 60 * 1000L)
+            return
+        }
         if (speaking) { scheduleRestart(700); return }
         if (!hasMicPermission()) {
             getSharedPreferences("ayla", MODE_PRIVATE).edit()
