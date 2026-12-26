@@ -400,6 +400,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                     .putString("wake_last_heard", texts[0])
                     .putLong("wake_last_heard_at", System.currentTimeMillis()).apply()
             }
+            if (System.currentTimeMillis() < awaitingUntil) return
             for (text in texts) {
                 val t = normalize(text)
                 if (findWake(t) != null || findModeWake(t) != null) {
@@ -467,9 +468,9 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             // Longer sessions = fewer restarts = no throttling. Partial
             // results still trigger the wake word immediately.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 5000)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 8000)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500)
         }
         try {
             recognizer?.startListening(intent)
@@ -531,10 +532,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             "hey ayla", "hi ayla", "hello ayla", "hey aila", "hi aila",
             "হেই আয়লা", "হে আয়লা", "এই আয়লা", "হ্যালো আয়লা", "ও আয়লা",
             "হেই আইলা", "হে আইলা", "এই আইলা", "হ্যালো আইলা", "ও আইলা",
-            "হেই আল্লাহ", "হে আল্লাহ", "হেই আলা", "হে আলা",
-            "hey ala", "hey allah", "হেইলা", "এইলা",
-            "আয়লা", "আইলা", "আয় লা", "আই লা",
-            "ayla", "aila", "ay la", "heila", "isla"
+            "হেই আলা", "হে আলা", "hey ala", "হেইলা", "এইলা",
+            "হেই আয় লা", "হেই আই লা", "hey ay la", "hey aila"
         )
         for (wake in wakes) {
             val index = t.indexOf(wake)
@@ -709,7 +708,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 Personality.greeting(Personality.current(this), Lang.current(this))
             command.contains("তোমার নাম") || command.contains("নাম কী") ->
                 Lang.pick(this,
-                    "আমি AYLA 2.0, এখন " + Personality.current(this).label + " mode-এ আছি sir।",
+                    "আমি AYLA 2.3, এখন " + Personality.current(this).label + " mode-এ আছি sir।",
                     "I am AYLA 2.0, currently in " + Personality.current(this).label + " mode, sir.")
             else -> null
         }

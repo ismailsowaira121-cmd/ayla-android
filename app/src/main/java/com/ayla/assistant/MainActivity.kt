@@ -12,7 +12,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -62,21 +67,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val status = mutableStateOf("কথা বলতে মাইকে চাপ দাও, বা লিখে পাঠাও")
     private var torchOn = false
     private val modeState = mutableStateOf("ayla")
-
-    private val voiceLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val text = result.data
-            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull().orEmpty()
-        if (text.isEmpty()) status.value = Lang.pick(this, "শুনতে পাইনি, আবার চাপ দাও", "I did not hear that, tap again sir")
-        else handle(text)
-    }
+    // Continuous in-app conversation: tap mic once, AYLA keeps listening,
+    // auto-recovers from recognizer errors/silence, pauses while she
+    // speaks and resumes after. Tap mic again to stop manually.
+    private val voiceOn = mutableStateOf(false)
+    private var recognizer: SpeechRecognizer? = null
+    private var recognizerBusy = false
+    private var speakingNow = false
+    private var voiceErrors = 0
+    private var lastVoiceStartAt = 0L
+    private val voiceHandler = Handler(Looper.getMainLooper())
+    private val voiceRestart = Runnable { startVoiceSession() }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startListening() else status.value = "মাইকের অনুমতি দরকার"
+        if (granted) startVoice() else status.value = "মাইকের অনুমতি দরকার"
     }
 
     private val wakePermissionLauncher = registerForActivityResult(
@@ -115,6 +121,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             messages.add(Msg(Personality.greeting(Personality.current(this), Lang.current(this)), false))
         setContent { AylaScreen() }
         if (intent?.getBooleanExtra("voice", false) == true) onMic()
+        // If Hey AYLA was left ON, make sure the service is actually
+        // running whenever sir opens the app (HyperOS may have killed it).
+        if (getSharedPreferences("ayla", MODE_PRIVATE).getBoolean("wake_on", false) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED) {
+            try { ContextCompat.startForegroundService(this, Intent(this, WakeWordService::class.java)) }
+            catch (e: Exception) { }
+        }
         if (intent?.getBooleanExtra("start_wake", false) == true &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED) startWakeWord()
@@ -156,13 +170,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("AYLA 2.2", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
+                Text("AYLA 2.3", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { showKey = !showKey }) { Text("⚙️ Settings", color = Color(0xFF80DEEA)) }
                 TextButton(onClick = { messages.clear(); saveHistory(); status.value = "হিস্ট্রি মুছে দিলাম" }) { Text("🗑 History", color = Color(0xFF80DEEA)) }
             }
             PersonalityCore(mode)
-            Text(mode.label + " MODE • AYLA 2.2", color = accent, fontSize = 11.sp,
+            Text(mode.label + " MODE • AYLA 2.3", color = accent, fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally))
             Text(if (Lang.isEnglishCode(lang)) "Language: English ✓ saved" else "ভাষা: বাংলা ✓ সেভ করা",
                 color = Color.Gray, fontSize = 11.sp,
@@ -194,7 +208,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Text("শুধু এই ৩টা ধাপ করো sir, বাকি সব নিচে।", color = Color(0xFF80DEEA), fontWeight = FontWeight.Bold)
                 val pkgInfo = try { packageManager.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
                 Text("AYLA Build " + (pkgInfo?.versionCode ?: 7) +
-                    " · version " + (pkgInfo?.versionName ?: "2.2"),
+                    " · version " + (pkgInfo?.versionName ?: "2.3"),
                     color = Color(0xFF80DEEA), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text(if (Lang.isEnglishCode(lang)) "🔊 AI voices — tap to hear each one"
                     else "🔊 AI voice — চাপ দিলে শুনতে পাবে",
@@ -559,8 +573,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Spacer(Modifier.width(8.dp))
                 Button(onClick = { onMic() }, shape = CircleShape,
                     modifier = Modifier.size(56.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = accent)
-                ) { Text("🎤", fontSize = 22.sp) }
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (voiceOn.value) Color(0xFFD32F2F) else accent)
+                ) { Text(if (voiceOn.value) "⏹" else "🎤", fontSize = 22.sp) }
             }
         }
     }
@@ -581,21 +596,143 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         getSharedPreferences("ayla", MODE_PRIVATE).getString("gemini_key", "") ?: "")
 
     private fun onMic() {
+        if (voiceOn.value) { stopVoice(); return }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            == PackageManager.PERMISSION_GRANTED) startListening()
+            == PackageManager.PERMISSION_GRANTED) startVoice()
         else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    private fun startListening() {
+    private fun startVoice() {
+        voiceOn.value = true
+        voiceErrors = 0
+        status.value = Lang.pick(this, "শুনছি sir... বলো (বন্ধ করতে মাইকে আবার চাপ দাও)",
+            "Listening sir... speak (tap mic again to stop)")
+        startVoiceSession()
+    }
+
+    private fun stopVoice() {
+        voiceOn.value = false
+        voiceHandler.removeCallbacks(voiceRestart)
+        try { recognizer?.cancel() } catch (e: Exception) { }
+        recognizerBusy = false
+        status.value = Lang.pick(this, "Voice বন্ধ sir. চালু করতে মাইকে চাপ দাও",
+            "Voice off sir. Tap the mic to start")
+    }
+
+    private fun scheduleVoiceRestart(delayMs: Long) {
+        if (!voiceOn.value) return
+        voiceHandler.removeCallbacks(voiceRestart)
+        voiceHandler.postDelayed(voiceRestart, delayMs)
+    }
+
+    private fun createRecognizer(): Boolean {
+        try { recognizer?.destroy() } catch (e: Exception) { }
+        recognizer = try {
+            if (Build.VERSION.SDK_INT >= 31 &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            else SpeechRecognizer.createSpeechRecognizer(this)
+        } catch (e: Exception) {
+            try { SpeechRecognizer.createSpeechRecognizer(this) }
+            catch (e2: Exception) { null }
+        }
+        recognizer?.setRecognitionListener(voiceListener)
+        return recognizer != null
+    }
+
+    private fun startVoiceSession() {
+        if (!voiceOn.value || recognizerBusy || speakingNow) return
+        val since = System.currentTimeMillis() - lastVoiceStartAt
+        if (since < 900) { scheduleVoiceRestart(900 - since); return }
+        if (recognizer == null && !createRecognizer()) {
+            status.value = Lang.pick(this, "ভয়েস শোনা যাচ্ছে না sir, আবার চেষ্টা করছি...",
+                "Voice unavailable sir, retrying...")
+            scheduleVoiceRestart(3000); return
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Lang.recognizerLang(this@MainActivity))
             putStringArrayListExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES",
                 Lang.additionalLangs(this@MainActivity))
-            putExtra(RecognizerIntent.EXTRA_PROMPT, Lang.pick(this@MainActivity, "বলো sir, শুনছি...", "Speak sir, listening..."))
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            // Long silence tolerance: do not cut sir off mid-sentence.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 8000)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500)
         }
-        try { status.value = Lang.pick(this, "শুনছি...", "Listening..."); voiceLauncher.launch(intent) }
-        catch (e: Exception) { status.value = Lang.pick(this, "ভয়েস শোনা যাচ্ছে না", "Voice recognition unavailable") }
+        try {
+            recognizer?.startListening(intent)
+            recognizerBusy = true
+            lastVoiceStartAt = System.currentTimeMillis()
+            status.value = Lang.pick(this, "শুনছি sir... বলো", "Listening sir... speak")
+        } catch (e: Exception) {
+            recognizerBusy = false
+            voiceErrors++
+            createRecognizer()
+            scheduleVoiceRestart(minOf(1500L * voiceErrors, 8000L))
+        }
+    }
+
+    private val voiceListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) { }
+        override fun onBeginningOfSpeech() { voiceErrors = 0 }
+        override fun onRmsChanged(rmsdB: Float) { }
+        override fun onBufferReceived(buffer: ByteArray?) { }
+        override fun onEndOfSpeech() { }
+        override fun onEvent(eventType: Int, params: Bundle?) { }
+        override fun onPartialResults(partialResults: Bundle?) {
+            val t = partialResults
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull().orEmpty()
+            if (t.isNotBlank())
+                status.value = Lang.pick(this@MainActivity, "শুনছি: ", "Hearing: ") + t
+        }
+        override fun onResults(results: Bundle?) {
+            recognizerBusy = false
+            val text = results
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull().orEmpty()
+            if (text.isBlank()) { scheduleVoiceRestart(700); return }
+            handle(text) // reply() speaks, then listening resumes after TTS
+        }
+        override fun onError(error: Int) {
+            recognizerBusy = false
+            if (!voiceOn.value || speakingNow) return
+            // Silence / no-match is normal: keep listening, never auto-stop.
+            when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> scheduleVoiceRestart(800)
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                    voiceErrors++; createRecognizer()
+                    scheduleVoiceRestart(minOf(1500L * voiceErrors, 8000L))
+                }
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                    voiceOn.value = false
+                    status.value = Lang.pick(this@MainActivity,
+                        "মাইকের অনুমতি দরকার sir", "Microphone permission needed, sir")
+                }
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
+                    // On-device pack missing: fall back to online recognizer.
+                    try { recognizer?.destroy() } catch (e: Exception) { }
+                    recognizer = try { SpeechRecognizer.createSpeechRecognizer(this@MainActivity) }
+                        catch (e: Exception) { null }
+                    recognizer?.setRecognitionListener(this)
+                    scheduleVoiceRestart(800)
+                }
+                else -> {
+                    voiceErrors++
+                    if (voiceErrors >= 3) createRecognizer()
+                    status.value = Lang.pick(this@MainActivity,
+                        "শুনছি sir... (আবার চেষ্টা করছি)", "Listening sir... (retrying)")
+                    scheduleVoiceRestart(minOf(1500L * voiceErrors, 10000L))
+                }
+            }
+        }
     }
 
     private fun handle(text: String) {
@@ -680,8 +817,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Personality.greeting(Personality.current(this), Lang.current(this))
             t.contains("তোমার নাম") || t.contains("নাম কী") || t.contains("your name") ->
                 Lang.pick(this,
-                    "আমি AYLA 2.2, এখন " + Personality.current(this).label + " mode-এ আছি sir।",
-                    "I am AYLA 2.2, currently in " + Personality.current(this).label + " mode, sir.")
+                    "আমি AYLA 2.3, এখন " + Personality.current(this).label + " mode-এ আছি sir।",
+                    "I am AYLA 2.3, currently in " + Personality.current(this).label + " mode, sir.")
             t.contains("কেমন আছ") || t.contains("how are you") ->
                 Lang.pick(this, "আমি ভালো আছি sir। তুমি কেমন আছো?", "I am fine, sir. How are you?")
             t.contains("কয়টা") || t.contains("সময়") || t.contains("what time") ->
@@ -761,6 +898,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun speak(text: String) {
         if (!ttsReady) { pendingSpeak = text; return }
+        speakingNow = true
+        voiceHandler.removeCallbacks(voiceRestart)
+        try { recognizer?.cancel() } catch (e: Exception) { }
+        recognizerBusy = false
         try { tts?.stop() } catch (e: Exception) { }
         Personality.applyVoice(tts, Personality.current(this), Lang.current(this))
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ayla")
@@ -777,9 +918,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Personality.applyVoice(tts, m, Lang.ENGLISH)
             }
             Personality.applyVoice(tts, Personality.current(this), lang)
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) { speakingNow = true }
+                override fun onDone(id: String?) {
+                    speakingNow = false
+                    // Conversation mode: listen again after AYLA replies.
+                    if (voiceOn.value) scheduleVoiceRestart(400)
+                }
+                @Deprecated("deprecated") override fun onError(id: String?) {
+                    speakingNow = false
+                    if (voiceOn.value) scheduleVoiceRestart(600)
+                }
+            })
             pendingSpeak?.let { pendingSpeak = null; speak(it) }
         }
     }
 
-    override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
+    override fun onDestroy() { voiceOn.value = false; voiceHandler.removeCallbacks(voiceRestart); try { recognizer?.destroy() } catch (e: Exception) { }; tts?.shutdown(); super.onDestroy() }
 }
